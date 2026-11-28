@@ -13256,15 +13256,16 @@ function ipSide(){
   if(!V.length){ el.innerHTML=`<p class="pgnote">No notes to show.</p>`; return; }
   const groups=new Map();
   for(const v of V){ if(!groups.has(v.name)) groups.set(v.name,[]); groups.get(v.name).push(v); }
-  const G=[...groups].map(([name,L])=>({name,avg:L.reduce((a,v)=>a+v.cents,0)/L.length,
+  // each note's row: how far off it was on average, whichever way - played -5 then +5 is 5 off, not 0 - so no sign
+  const G=[...groups].map(([name,L])=>({name,avg:L.reduce((a,v)=>a+Math.abs(v.cents),0)/L.length,
     L:L.slice().sort((a,b)=>S.notes[a.k].t0-S.notes[b.k].t0)}))
-    .sort((a,b)=>Math.abs(b.avg)-Math.abs(a.avg));
+    .sort((a,b)=>b.avg-a.avg);
   if(IPL.name&&!G.some(g=>g.name===IPL.name)) IPL.name=null;
   el.innerHTML=G.map((g,gi)=>{
     const open=g.name===IPL.name;
     return `<div class="ipg${open?" open":""}" data-g="${gi}">
       <div class="iprow" role="button" tabindex="0" aria-expanded="${open}">
-        <span class="ipnm">${g.name}${IP_CHEV}</span><small>×${g.L.length}</small><span class="ipav cb${band(g.avg)}">${sgn(g.avg)} ${U}</span></div>
+        <span class="ipnm">${g.name}${IP_CHEV}</span><small>×${g.L.length}</small><span class="ipav cb${band(g.avg)}">${Math.round(g.avg)} ${U}</span></div>
       <div class="ipsubw"><div class="ipsub">${g.L.map((v,n)=>`<div class="ipocc${v.k===IPL.k?" on":""}" data-k="${v.k}" title="Play this ${g.name}">
         <span>${n+1}</span><span class="cb${band(v.cents)}">${sgn(v.cents)} ${U}</span></div>`).join("")}</div></div>
     </div>`;
