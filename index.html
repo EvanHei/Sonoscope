@@ -3281,21 +3281,27 @@ function nmFeats(B,midi,voiced,nF){
   return {X,nR};
 }
 // log probabilities of the 88 notes and none [nR*89], onset probabilities [nR*88]
+/* Every block is run at the one size (NM_BLOCK and an edge each side), the take's ends padded and the padding put
+   back to zero after each layer - just what the layers' own padding at an end does, so the readings are the same to
+   the bit. WebGL builds its programs anew for each new size, which held the page up 0.8-1 s: and the last block of
+   every take, a new length each pause, was a new size. */
 async function nmRun(tf,X,nR){
-  const N=nmTensors(tf), LP=new Float32Array(nR*89), OP=new Float32Array(nR*88);
+  const N=nmTensors(tf), LP=new Float32Array(nR*89), OP=new Float32Array(nR*88), T=NM_BLOCK+2*NM_EDGE;
   const cv=(l,x,d)=>tf.conv2d(x,l.f,1,"same","NHWC",d||1).add(l.b);
+  const Xp=new Float32Array(T*352), M=new Float32Array(T);
   for(let s=0;s<nR;s+=NM_BLOCK){
-    const a=Math.max(0,s-NM_EDGE), b=Math.min(nR,s+NM_BLOCK+NM_EDGE), e=Math.min(nR,s+NM_BLOCK);
+    const a=Math.max(0,s-NM_EDGE), b=Math.min(nR,s+NM_BLOCK+NM_EDGE), e=Math.min(nR,s+NM_BLOCK), o0=a-(s-NM_EDGE);
+    Xp.fill(0); Xp.set(X.subarray(a*352,b*352),o0*352); M.fill(0); M.fill(1,o0,o0+b-a);
     const [lp,op]=tf.tidy(()=>{
-      const x=tf.tensor4d(X.subarray(a*352,b*352),[1,b-a,88,4]);
-      let h=cv(N.c1,x).relu();
-      h=cv(N.c2,h).relu().add(h); h=cv(N.c3,h,[3,1]).relu().add(h); h=cv(N.c4,h,[9,1]).relu().add(h); h=cv(N.c5,h).relu().add(h);
+      const x=tf.tensor4d(Xp,[1,T,88,4]), m=tf.tensor4d(M,[1,T,1,1]);
+      let h=cv(N.c1,x).relu().mul(m);
+      h=cv(N.c2,h).relu().add(h).mul(m); h=cv(N.c3,h,[3,1]).relu().add(h).mul(m); h=cv(N.c4,h,[9,1]).relu().add(h).mul(m); h=cv(N.c5,h).relu().add(h).mul(m);
       const o=cv(N.hd,h).squeeze([0]);                                  // [T,88,2]
       const note=o.slice([0,0,0],[-1,-1,1]).squeeze([2]), on=o.slice([0,0,1],[-1,-1,1]).squeeze([2]);
       const sil=h.max(2).squeeze([0]).matMul(N.sw).add(N.sb);           // [T,1]
       return [tf.logSoftmax(tf.concat([note,sil],1)), tf.sigmoid(on)]; });
     const ld=await lp.data(), od=await op.data(); lp.dispose(); op.dispose();   // not dataSync: that held the page up ~90 ms a run
-    LP.set(ld.subarray((s-a)*89,(e-a)*89),s*89); OP.set(od.subarray((s-a)*88,(e-a)*88),s*88);
+    LP.set(ld.subarray(NM_EDGE*89,(NM_EDGE+e-s)*89),s*89); OP.set(od.subarray(NM_EDGE*88,(NM_EDGE+e-s)*88),s*88);
     await tick();
   }
   return {LP,OP};
