@@ -13827,6 +13827,9 @@ async function pzaStart(L,buf){
   for(let i=0;i<150&&PZA.run;i++) await new Promise(r=>setTimeout(r,100));   // the last one stopping
   if(tok!==PZA.tok) return;
   if(!L||!(L.paused||ONE_REC)||PZA.run||PZA.final) return;
+  if(L.paused){ await pzaLiveSettle(L,buf); if(tok!==PZA.tok||PZA.run||PZA.final) return; }
+  else if(!pzaLiveDue(L,buf)) return;
+  const tRun=performance.now(), recRun=!L.paused;
   S.liveLog=L.log; S.liveLogSr=L.sr; S.liveLogN=L.dsN; S.dsSeen=!!(L.dsa&&L.dsa.seen);
   S.liveClicks= L.clicks.length? {t0:L.acT0, pause:L.acPause, list:L.clicks} : null;
   S.liveDel={buf,list:LVS.del||[]};   // the list itself: notes struck while it is read count too (liveStrike)
@@ -13850,7 +13853,7 @@ async function pzaStart(L,buf){
       if(back!=null&&LV===L&&L.paused&&S.buf){ PB.at=Math.min(back,S.dur); pbPlay(); }
     }   // (recording on again meanwhile: not read)
   }catch(err){ if(isCancel(err)) BZ_STOP=false; else window.pzaErr=String(err&&err.stack||err); }
-  finally{ ANA_QUIET=false; PZA.run=false; }
+  finally{ ANA_QUIET=false; PZA.run=false; if(recRun){ PZA.endAt=performance.now(); PZA.took=PZA.endAt-tRun; } }
   if(tok!==PZA.tok||LV!==L||!(L.paused||ONE_REC)||!S.notes||!S.notes.length){ if(tok===PZA.tok){ PZA.gaveUp=true; lvSpinSet(); } return; }
   pzaReady();
 }
@@ -14228,6 +14231,25 @@ var ONE_REC=true;   // one Record screen: recording and paused alike
    Rhythm) - on Playback the live staff is what is seen, and reading the whole take over and over beside it starved
    its own pass: 18 notes written in 20 s of a Bach suite instead of 82 (2026-11-28). */
 function pzaLiveRead(L){ return !!L&&(L.paused||ONE_REC&&!!PZA.side&&PZA.side!=="full"); }
+/* The live staff first. While the whole take is read (PZA.run) the live staff's own reader stops, and each read of a
+   growing take is longer than the last: read every 4 s while recording, the staff stopped at a dozen notes. So,
+   recording, a read starts only once the staff has caught up, and after a rest of twice as long as the last read. */
+function pzaLiveDue(L,buf){
+  if(!L||L.paused) return true;
+  if(buf&&buf.duration-(LVS.bgEnd||0)>6) return false;
+  return performance.now()-(PZA.endAt||0)>2*(PZA.took||0);
+}
+/* Paused: the live staff's reader finishes the take's last notes before the whole take is read - those notes had
+   stayed faint and scattered until recording or playing again (up to 5 s; the reader needs well under 1). */
+async function pzaLiveSettle(L,buf){
+  const t0=performance.now();
+  while(performance.now()-t0<5000&&LV===L&&L.paused){
+    const behind=buf.duration-0.4-(LVS.bgEnd||0), prov=lvProv().length;
+    if(!LVBG_BUSY&&!LVBG_AGAIN&&(behind<=0||!prov)) break;
+    const pi=window.preInfo&&window.preInfo(); if(!LVBG_BUSY&&!LVBG_AGAIN&&(!pi||pi.done)) break;   // its reader finished: nothing more will come
+    await new Promise(r=>setTimeout(r,100));
+  }
+}
 async function lvPlayOpen(){
   const L=LV, tok=++LVP.tok; if(!L||!(L.paused||ONE_REC)||(window.PZA&&PZA.final)) return;
   if(L.mr&&L.mr.state!=="inactive") await new Promise(r=>{ const t=setTimeout(r,1000);
@@ -14612,6 +14634,9 @@ async function lvBgNM(midi,voiced,upTo,ft,c){
     const t0=q.t0+off; let t1=q.t1+off, last=false;
     if(t0<done-0.02) continue;                    // written already
     if(t1>settle){
+      // paused: nothing more comes, so a note held up to the pause is written as it stands (it stayed faint and
+      // apart from the rest until recording again)
+      if(LV&&LV.paused&&t0<settle){ t1=Math.min(t1,upTo); N.push({target:q.midi,cents:lvBgCentsOf(t0,t1,q.midi,midi,voiced,ft,c),t0,t1,second:null,key:q.midi+"@"+t0.toFixed(2),...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))}); end=Math.max(end,t1); continue; }
       // a note held longer than the window can see the end of: written as it stands, cut where the window ends
       if(!N.length&&r1-r0>=LVBG_NR&&t0<=done+0.05&&settle-t0>0.2){ t1=settle; last=true; }
       else{ end=Math.min(end,t0); break; } } // not settled: from here next time
