@@ -7181,7 +7181,8 @@ $("rec").onclick=()=>startLive();
 /* Scrap this take and go straight into the next one. Offered twice - in the
    header while playing, and over the trace once it is paused, which is where
    the decision usually gets made. */
-function restartTake(){ stopLive(false); setView("vMain"); say(""); startLive(); }
+// Restart: the player under the staff stays up, emptied, for the new take to fill (it went down and came back up)
+function restartTake(){ if(window.LVP&&LVP.open) LVP.keep=true; stopLive(false); LVP.keep=false; setView("vMain"); say(""); startLive(); }
 $("recDrop").onclick=restartTake;
 $("recStop").onclick=anaTake;
 $("recPlay").onclick=()=>{ if(!LV) startLive(); else toggleLive(); };
@@ -14261,16 +14262,19 @@ async function lvPlayOpen(){
 function lvPlayClose(){
   ++LVP.tok; PSC.drag=null; if(PSC.on){ PSC.on=false; try{ pscPaint(); pscStats(); }catch(err){} }
   if(!LVP.open&&!LVP.saved) return;
-  const was=LVP.open; LVP.open=false;
+  LVP.open=false;
   pbStop(); lvPlayCur(true);
-  const slot=$("lvPlay"); if(slot){ slot.classList.remove("shown"); slot.style.height="0px"; }
+  const keep=LVP.keep, slot=$("lvPlay");
+  if(slot&&!keep){ slot.classList.remove("shown"); slot.style.height="0px"; }
   spdOpen(false);
+  // Restart: Analyze's take is kept aside still, and the player, left where it is, emptied - 0:00, no pause marks
+  if(keep){ if(LVP.saved&&S.buf===LVP.buf){ S.buf=null; S.dur=0; HL.range=null; } LVP.buf=null; pbReset(); PB.at=0; pbPaint(); return; }
   // Analyze's own take back - unless the take just analysed has taken its place
   const sv=LVP.saved; LVP.saved=null;
   if(sv&&S.buf===LVP.buf){ S.buf=sv.buf; S.dur=sv.dur; HL.range=sv.range; pbReset(); PB.at=sv.at||0; pbPaint(); }
   else if(sv) HL.range=null;
   LVP.buf=null;
-  if(was) setTimeout(()=>{ if(!LVP.open&&LVP.home){ const pl=document.querySelector("#lvPlay .player"); if(pl) LVP.home.after(pl); } },400);
+  setTimeout(()=>{ if(!LVP.open&&LVP.home){ const pl=document.querySelector("#lvPlay .player"); if(pl) LVP.home.after(pl); } },400);
 }
 /* The ruler beside the staff, while the paused take plays: as it was at that moment of the take - the readings kept
    then (LV.hall), the same span the ruler reads live, one array kept and refilled so it scrolls as it did */
