@@ -354,6 +354,7 @@ try{ if(localStorage.getItem("sonoscope.theme")==="light") document.documentElem
 *{box-sizing:border-box}
 html,body{margin:0}
 html,body{height:100%}
+html,body{overflow-x:clip}   /* the tab sweep slides the screen 56px sideways: no flash of a scroll bar */
 body{
   background:var(--app);
   font-family:"EB Garamond",Georgia,serif;
@@ -1265,7 +1266,8 @@ canvas{display:block;width:100%}
 .pbtune{width:auto;padding:0 12px;white-space:nowrap}
 .pbtune[aria-pressed="true"]{color:var(--amber);border-color:var(--amber-d)}
 .pbtune:disabled{opacity:.4;cursor:default}
-.pbpz i{position:absolute;top:-7px;bottom:-7px;width:0;border-left:2px dashed var(--ink);opacity:.5;margin-left:-1px}
+.pbpz i{position:absolute;top:calc(50% - 12px);height:25px;width:2px;margin-left:-1px;opacity:.5;
+  background:repeating-linear-gradient(to bottom,var(--ink) 0 4px,transparent 4px 7px)}   /* four dashes, all 4px, a dash at each end */
 #lvStaffSvg .stpz,#staffSvg .stpz{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:4 4;opacity:.7}   /* a pause */
 .pbrng[hidden]{display:none}
 .pbrng i{position:absolute;top:-7px;bottom:-7px;width:0;border-left:2px dashed var(--ink);opacity:.8;margin-left:-1px}
@@ -10972,20 +10974,21 @@ function drawStaff(){
 /* The take's pauses (S.pauses), each a dashed line across the staff between the notes either side */
 function stPauseMarks(svg){
   const P=S.pauses||[], N=S.notes||[]; if(!P.length||!N.length) return;
-  const lines=[...svg.querySelectorAll("line.stl")].map(l=>({y:+l.getAttribute("y1"),x1:+l.getAttribute("x1"),x2:+l.getAttribute("x2")}));
-  let o="";
+  // the notes, the staff lines and so the mark are in their row's own space: the mark goes in that row
+  const row=el=>el&&el.closest("svg > g");
   for(const p of P){
     let k=-1; for(let q=0;q<N.length;q++) if(N[q].t0<p-0.05) k=q;
     const a= k>=0? svg.querySelector('.sn[data-k="'+k+'"] .snhit') : null, b=svg.querySelector('.sn[data-k="'+(k+1)+'"] .snhit');
     const A=a&&a.getBBox(), B=b&&b.getBBox();
-    let x, ref;
-    if(A&&B&&Math.abs((A.y+A.height)-(B.y+B.height))<2){ x=(A.x+A.width+B.x)/2; ref=A; }
-    else if(A){ x=A.x+A.width+6; ref=A; } else if(B){ x=B.x-6; ref=B; } else continue;
-    const ys=lines.filter(l=>l.y>=ref.y&&l.y<=ref.y+ref.height&&x>=l.x1-2&&x<=l.x2+2).map(l=>l.y);
+    let x, ref, g;
+    if(A&&B&&row(a)===row(b)&&Math.abs((A.y+A.height)-(B.y+B.height))<2){ x=(A.x+A.width+B.x)/2; ref=A; g=row(a); }
+    else if(A){ x=A.x+A.width+6; ref=A; g=row(a); } else if(B){ x=B.x-6; ref=B; g=row(b); } else continue;
+    if(!g) continue;
+    const ys=[...g.querySelectorAll("line.stl")].map(l=>({y:+l.getAttribute("y1"),x1:+l.getAttribute("x1"),x2:+l.getAttribute("x2")}))
+      .filter(l=>l.y>=ref.y-2&&l.y<=ref.y+ref.height+2&&x>=l.x1-2&&x<=l.x2+2).map(l=>l.y);
     if(!ys.length) continue;
-    o+='<line class="stpz" x1="'+f1(x)+'" x2="'+f1(x)+'" y1="'+f1(Math.min(...ys)-8)+'" y2="'+f1(Math.max(...ys)+8)+'"/>';
+    g.insertAdjacentHTML("beforeend",'<line class="stpz" x1="'+f1(x)+'" x2="'+f1(x)+'" y1="'+f1(Math.min(...ys)-8)+'" y2="'+f1(Math.max(...ys)+8)+'"/>');
   }
-  if(o) svg.insertAdjacentHTML("beforeend",o);
 }
 /* A marking as engraved: Bravura's ready-made pp, mp, mf, ff where it has
    loaded, else the Unicode dynamic letters, which Noto Music draws. */
