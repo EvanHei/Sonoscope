@@ -10998,9 +10998,16 @@ function drawStaff(){
   stFocus();
   ST_RHY=false;
 }
+/* The pauses worth a mark: those with a note begun since the one before (or the start). Paused again before
+   anything was played - at the very start, say - there is nothing to divide. T: the notes' starts. */
+function pzMarked(P,T){
+  P=[...P].sort((a,b)=>a-b); const t=[...T].sort((a,b)=>a-b), out=[]; let prev=-Infinity, j=0;
+  for(const p of P){ while(j<t.length&&t[j]<prev) j++; if(j<t.length&&t[j]<p) out.push(p); prev=p; }
+  return out;
+}
 /* The take's pauses (S.pauses), each a dashed line across the staff between the notes either side */
 function stPauseMarks(svg){
-  const P=S.pauses||[], N=S.notes||[]; if(!P.length||!N.length) return;
+  const N=S.notes||[], P=pzMarked(S.pauses||[],N.map(n=>n.t0)); if(!P.length||!N.length) return;
   // the notes, the staff lines and so the mark are in their row's own space: the mark goes in that row
   const row=el=>el&&el.closest("svg > g");
   for(const p of P){
@@ -13480,7 +13487,8 @@ pbPaint=function(){
   pbPaint0();
   pbTunePaint();
   // the pauses on the scrub bar: the take being heard paused, or Analyze's take
-  { const L= window.LVP&&LVP.open&&LV? LV.pauses||[] : S.pauses||[], d=S.dur||0, P=L.filter(p=>d>0&&p>0.05&&p<d-0.15), k=d+"|"+P.join(",");
+  { const L= window.LVP&&LVP.open&&LV? LV.pauses||[] : S.pauses||[], d=S.dur||0, T= window.LVP&&LVP.open&&LV? lvDrawn().concat(lvProv()).map(n=>n.t0) : (S.notes||[]).map(n=>n.t0),
+      P=pzMarked(L,T).filter(p=>d>0&&p>0.05&&p<d-0.15), k=d+"|"+P.join(",");
     if(k!==PBPZ_KEY){ PBPZ_KEY=k; $("pbPz").innerHTML=P.map(p=>'<i style="left:'+(p/d*100).toFixed(3)+'%"></i>').join(""); } }
   const end=pbAtEnd(), b=$("pbPlay");
   b.classList.toggle("end",end);
@@ -13703,7 +13711,7 @@ function lvStaffDraw(N){
   const open=e=>{ if(!e&&r){ const li=[...r.items].reverse().find(q=>q.t==="note"); if(li) e=ev[li.i]; } r={clef:e? e.clef : (INSTR.name==="Violin"? "treble" : "bass"),key:e? e.key : 0,items:[]};
     r.x=ST_PAD+6+CLW+10+Math.max(sigW(KEYS[r.key].k,0),SIGR)+18; rows.push(r); };
   const PZ0=(LV&&LV.pauses)||[], pzNow= LV&&LV.paused? PZ0[PZ0.length-1] : null;
-  const PZ=PZ0.filter(p=>p!==pzNow&&p<=(LVS.bgEnd||0)+0.5).sort((a,b)=>a-b); let pzi=0;   // the pause now: no line (the staff just ends); a past one once written up to
+  const PZ=pzMarked(PZ0,N.map(n=>n.t0)).filter(p=>p!==pzNow&&p<=(LVS.bgEnd||0)+0.5); let pzi=0;   // (with no note before it since the last: none)   // the pause now: no line (the staff just ends); a past one once written up to
   const pzAt=p=>{ if(r.items.length&&r.x+14>W-ST_PAD-6) open(null); r.items.push({t:"pz",p,x:r.x}); r.x+=14; };
   ev.forEach((e,i)=>{
     if(!r) open(e);
