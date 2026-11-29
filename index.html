@@ -1794,6 +1794,24 @@ input.fader:focus-visible{outline:1px solid var(--amber);outline-offset:4px}
 }
 .mttick.on i{background:var(--amber)}
 .mttick.on b{color:var(--amber)}
+/* The live dynamic: a ruler like the metronome's beats per bar, pp to ff under its ticks, and the gold dot where the
+   playing is between them, moving as it gets louder or softer; the marking it is in lit. Read, not dragged. */
+b.lvdyn.dynbar{display:block;height:auto!important;line-height:1!important;font-family:inherit!important;font-size:calc(16px*var(--fs))!important;padding:0!important;color:inherit}
+.dbt{--th:16px;position:relative;display:block;height:calc(var(--th) + 44px);margin-top:6px}
+.dbt::before{content:"";position:absolute;left:0;right:0;top:calc(var(--th)/2 - 1.5px);height:3px;background:var(--line2);border-radius:2px}
+.dbk{position:absolute;top:calc(var(--th)/2 - 6px);left:calc(var(--th)/2 + (100% - var(--th)) * var(--i) / 5);
+  transform:translateX(-50%);display:flex;flex-direction:column;align-items:center}
+.dbk i{display:block;width:1px;height:12px;background:var(--ink3);transition:background .2s}
+.dbk b{display:block;margin-top:2px;font-family:"Bravura";font-weight:400;font-size:calc(24px*var(--fs));line-height:1;height:1em;transform:translateY(14px);   /* Bravura sets its dynamics high in the line: clear of the ticks */color:var(--ink3);transition:color .2s}
+.dbd{position:absolute;top:0;left:calc((100% - var(--th)) * var(--x,3) / 5);width:var(--th);height:var(--th);border-radius:50%;
+  background:var(--amber);box-shadow:0 0 0 3px var(--panel,var(--app));z-index:1;transition:left .3s cubic-bezier(.3,.7,.3,1),opacity .3s}
+.dynbar.dz .dbd{opacity:.3}
+.dynbar.dm-pp .dbk[data-m="pp"] i,.dynbar.dm-p .dbk[data-m="p"] i,.dynbar.dm-mp .dbk[data-m="mp"] i,
+.dynbar.dm-mf .dbk[data-m="mf"] i,.dynbar.dm-f .dbk[data-m="f"] i,.dynbar.dm-ff .dbk[data-m="ff"] i{background:var(--amber)}
+.dynbar.dm-pp .dbk[data-m="pp"] b,.dynbar.dm-p .dbk[data-m="p"] b,.dynbar.dm-mp .dbk[data-m="mp"] b,
+.dynbar.dm-mf .dbk[data-m="mf"] b,.dynbar.dm-f .dbk[data-m="f"] b,.dynbar.dm-ff .dbk[data-m="ff"] b{color:var(--amber)}
+#vMain.ds .dbk b{font-size:calc(17px*var(--fs))}
+@media (prefers-reduced-motion:reduce){.dbd{transition:none}}
 .mtplay{
   display:flex;align-items:center;justify-content:center;width:78px;height:78px;padding:0;
   background:transparent;border:1px solid var(--amber-d);border-radius:50%;color:var(--amber);
@@ -8382,7 +8400,7 @@ function liveFrameRec(){
   liveFrame();
   const B=LV&&LV.hall; if(!B||B.length===n0||!B.length) return;
   const h=B[B.length-1];
-  h.rd={ds:$("dsOn").checked, el:LV_READ_IDS.map(id=>{ const e=$(id); return e? [e.textContent,e.className] : null; })};
+  h.rd={ds:$("dsOn").checked, el:LV_READ_IDS.map(id=>{ const e=$(id); return e? [e.textContent,e.className,e.style.getPropertyValue("--x")] : null; })};
 }
 function lvPlayRead(){
   const A=LV&&LV.hall; if(!A||!A.length||!(PB.on||PB.at>0)) return;
@@ -8394,7 +8412,9 @@ function lvPlayRead(){
   if(LVP.rd===h&&LVP.rn===n) return;
   LVP.rd=h; LVP.rn=n;
   if(h.rd.ds!==$("dsOn").checked){ $("dsOn").checked=h.rd.ds; try{ setDsView(); }catch(err){} }
-  LV_READ_IDS.forEach((id,k)=>{ const v=h.rd.el[k], e=$(id); if(!v||!e) return; if(e.textContent!==v[0]) e.textContent=v[0]; if(e.className!==v[1]) e.className=v[1]; });
+  LV_READ_IDS.forEach((id,k)=>{ const v=h.rd.el[k], e=$(id); if(!v||!e) return; const bar=!!e.querySelector(".dbt"), c= bar&&!/dynbar/.test(v[1])? "lvdyn dynbar dz" : v[1];   // the dynamic's ruler: only its dot and lit marking change
+    if(!bar&&e.textContent!==v[0]) e.textContent=v[0]; if(e.className!==c) e.className=c;
+    if(v[2]&&e.style.getPropertyValue("--x")!==v[2]) e.style.setProperty("--x",v[2]); });
   if(!n) return;
   const ar=+$("aref").value||440, put=(sfx,m,c)=>{ const e=$("lvNote"+sfx); e.textContent=liveName(m); e.classList.remove("tent"); noteCol(e,c);
     $("lvHz"+sfx).textContent=(ar*Math.pow(2,(m-69)/12+(isFinite(c)? c : 0)/1200)).toFixed(1)+" Hz"; };
@@ -11076,7 +11096,7 @@ function dynMarkSpl(spl,prev,B,hyst){
 }
 function liveDyn(sfx,db){
   const el=$("lvLvl"+sfx);
-  let m=null;
+  let m=null, x=NaN;
   if(LV){
     const D=dynState(), dt=1/LV_HZ;
     const r=D.r[sfx]||(D.r[sfx]={sm:NaN,cand:null,n:0,m:null,q:0,w:[]});
@@ -11101,10 +11121,26 @@ function liveDyn(sfx,db){
       }
     }else if((r.q+=dt)>DYN_GAP){ r.m=null; r.sm=NaN; r.cand=null; r.n=0; r.w=[]; }
     m=D.m[sfx]=r.m;
+    // the dot: the level between the markings, 0 (pp) to 5 (ff), by the same scale the marking is read on
+    if(isFinite(r.sm)&&(ME||room||D.lv.length>=DYN_REF_MIN))
+      x= ME? dynPos(r.sm,ME) : room? dynPos(r.sm+D.cal,B) : DYN_MID+(r.sm-D.ref)/DYN_STEP;
   }
-  const t= m? dynGlyph(m) : NA;
-  if(el.textContent!==t) el.textContent=t;
-  el.classList.toggle("uni",!!m&&!BRAVURA);
+  dynBarInit(el);
+  const mm= m==="fff"? "ff" : m, cls="lvdyn dynbar"+(mm? " dm-"+mm : "")+(isFinite(x)? "" : " dz");
+  if(el.className!==cls) el.className=cls;
+  if(isFinite(x)){ const v=clamp(x,0,5).toFixed(2); if(el.style.getPropertyValue("--x")!==v) el.style.setProperty("--x",v); }
+}
+// where v lies along the markings, given the levels where each gives way to the next (B): a marking's middle at its
+// own index, beyond the ends going on at the nearest step
+function dynPos(v,B){
+  const n=B.length; let k=0; while(k<n&&v>=B[k]) k++;
+  if(k===0) return 0.5-(B[0]-v)/(B[1]-B[0]);
+  if(k===n) return n-0.5+(v-B[n-1])/(B[n-1]-B[n-2]);
+  return k-0.5+(v-B[k-1])/(B[k]-B[k-1]);
+}
+function dynBarInit(el){
+  if(el.querySelector(".dbt")) return;
+  el.innerHTML='<span class="dbt" aria-hidden="true">'+DYN_NAMES.map((m,i)=>'<span class="dbk" data-m="'+m+'" style="--i:'+i+'"><i></i><b>'+DYN_SMUFL[m]+'</b></span>').join("")+'<span class="dbd"></span></span>';
 }
 function dynRef(db){
   const D=dynState();
