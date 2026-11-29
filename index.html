@@ -2136,6 +2136,13 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
     <!-- whether the Record screen is split in two just now (Double stops are always Auto) -->
     <input type="checkbox" id="dsOn" hidden>
     <div class="setrow">
+      <div><span class="setl">Note tuning</span></div>
+      <div class="vsel" id="keyTune" role="group" aria-label="Note tuning">
+        <button type="button" data-v="key" aria-pressed="true" title="Each note against its place in the key, as string players tune a line (Pythagorean, by pure fifths from the keynote): a leading tone about 10 cents higher than the piano's, a minor third about 6 lower">By key</button>
+        <button type="button" data-v="equal" aria-pressed="false" title="Every note against the piano's tuning">Piano</button>
+      </div>
+    </div>
+    <div class="setrow">
       <div><span class="setl">Double-stop tuning</span></div>
       <div class="vsel" id="dsTune" role="group" aria-label="Double-stop tuning">
         <button type="button" data-v="pure" aria-pressed="false" title="The upper note against the pure interval above the lower, as string players tune">Pure</button>
@@ -6016,10 +6023,64 @@ const PURE_MAX=45;
 function dsPure(n,any){
   if(!any&&DS_TUNE!=="pure"||!n.second||!isFinite(n.cents)||!isFinite(n.second.cents)) return null;
   const up=n.second.midi>n.target, lo= up? n.target : n.second.midi, hi= up? n.second.midi : n.target;
-  const lc= up? n.cents : n.second.cents, hc= up? n.second.cents : n.cents, iv=hi-lo, t=PURE_IV[iv%12];
+  const C=o=>o.c0!=null&&o.cents===o.cK? o.c0 : o.cents;   // the piano's readings: the pair's own interval, not the key's
+  const lc= up? C(n) : C(n.second), hc= up? C(n.second) : C(n), iv=hi-lo, t=PURE_IV[iv%12];
   if(iv<=0||t===undefined||(iv%12===0&&iv>24)) return null;
   const dev=(hc-lc)-t;
   return Math.abs(dev)>PURE_MAX? null : {iv, dev, top: up? "second" : "self"};
+}
+/* Note tuning by key. A string player tunes a line by pure fifths from the keynote (Pythagorean), not the piano's
+   equal steps: a pure fifth is 1.955 cents wider than the piano's, so a note n fifths from the keynote along the
+   line of fifths (as the staff spells it in that key) lies n x 1.955 cents from the piano's - the leading tone and a
+   major third high (+9.8, +7.8), a minor third and sixth low (-5.9, -7.8), in a minor key its raised sixth and
+   seventh high (+5.9, +9.8). The keynote is the piano's. Each note is read against that, in the key the staff shows
+   for it; a pair keeps its own pure interval (dsPure), on the piano's readings. */
+const PYTH_5=1200*Math.log2(1.5)-700, KT_STORE="ma.keytune";
+let KEY_TUNE="key";
+try{ if(localStorage.getItem(KT_STORE)==="equal") KEY_TUNE="equal"; }catch(err){}
+function fifthPos(pc,K){ const ctr=K.k+(K.minor?2.5:1.5), f0=(pc*7)%12; let f=f0; for(const c of [f0-12,f0+12]) if(Math.abs(c-ctr)<Math.abs(f-ctr)) f=c; return f; }
+function keyOff(midi,K){
+  if(KEY_TUNE!=="key"||!K||!isFinite(midi)) return 0;
+  const pc=((Math.round(midi)%12)+12)%12;
+  return PYTH_5*(fifthPos(pc,K)-fifthPos(K.pc,K));
+}
+// a note's cents against its key (n.cents), kept with the piano's (n.c0); read again, never twice
+function keyApply(n,K){
+  if(!n) return;
+  const one=(o,m)=>{ if(!o||!isFinite(o.cents)) return; if(o.cents!==o.cK||o.c0==null) o.c0=o.cents; o.cents=o.c0-keyOff(m,K); o.cK=o.cents; };
+  one(n,n.target); if(n.second) one(n.second,n.second.midi);
+}
+// live: the reading of note m against the key the staff shows now
+function keyOffNow(m){
+  if(KEY_TUNE!=="key"||!LV) return 0;
+  const k= window.LVS&&LVS.lv===LV&&LVS.kidx!=null? LVS.kidx : LV.lsc&&LV.lsc.kidx!=null? LV.lsc.kidx : null;
+  return k==null? 0 : keyOff(m,KEYS[k]);
+}
+/* The lanes keep a line per semitone, evenly spaced; the pitch is drawn so that a note tuned to its key lands on
+   its line. Between the key's tuned notes T(n) = n + keyOff(n)/100 the pitch is stretched or squeezed in a
+   straight line onto n..n+1, so the line moves a little slower toward a raised note (and a little quicker
+   toward a lowered one), and is at 0 cents, green, exactly when it is in tune with the key. */
+function warpMidi(v,K){
+  if(!K||KEY_TUNE!=="key"||!isFinite(v)) return v;
+  const T=n=>n+keyOff(n,K)/100, n=Math.round(v), tn=T(n);
+  if(v>=tn){ const t1=T(n+1); return n+(v-tn)/(t1-tn); }
+  const t0=T(n-1); return n-1+(v-t0)/(tn-t0);
+}
+// the key at time t: that of the last note begun by then on the staff ev (staffModel), else the first
+const KEY_AT=new WeakMap();
+function keyAt(ev,t){
+  if(!ev||!ev.length) return null;
+  let A=KEY_AT.get(ev); if(!A){ A=ev.map(e=>[e.n.t0,e.key]).sort((a,b)=>a[0]-b[0]); KEY_AT.set(ev,A); }
+  let lo=0, hi=A.length-1, r=0;
+  while(lo<=hi){ const m=(lo+hi)>>1; if(A[m][0]<=t+0.02){ r=m; lo=m+1; } else hi=m-1; }
+  return KEYS[A[r][1]];
+}
+function setKeyTune(v){
+  KEY_TUNE=v;
+  try{ localStorage.setItem(KT_STORE,v); }catch(err){}
+  document.querySelectorAll("#keyTune button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===v)));
+  if(window.LVS){ LVS.sig=null; try{ lvStaffDraw(); }catch(err){} }
+  if(S.notes&&S.notes.length){ S.staff=staffModel(S.notes); if(curView==="vResults"||$("lvBox").classList.contains("pzst")){ try{ drawStaff(); }catch(err){} } try{ anaRender(); }catch(err){} try{ if(window.PZA&&PZA.on) pzaSum(); }catch(err){} try{ ipSide(); stripPaint(); }catch(err){} if(S.rk>=0&&curView==="vResults") rsSelect(S.rk,false); }
 }
 function setDsTune(v){
   DS_TUNE=v;
@@ -8468,11 +8529,12 @@ function liveFrame(){
   // reading, upper note on top; while one is only possible, the same, marked
   // so it can be drawn faintly. A lone note stays on top, with nothing below.
   const me=Math.round(midi), P=LV.pv||LV.tent, R=LV.pv? LV.vr : LV.tr;
-  const hi= P? (R? R.hi : NaN) : cents;
+  const hi= P? (R? R.hi : NaN) : cents-keyOffNow(midi);   // shown against the key (keyOff); the notes are found on the piano's
   const lo= P? (R? R.lo : NaN) : NaN;
   const hiM= P? P.hi : me, loM= P? P.lo : null;
   // m, mh, ml: the pitch itself (fractional MIDI), for the lanes view
-  const mh= isFinite(hi)&&hiM!==null? hiM+hi/100 : NaN, ml= isFinite(lo)&&loM!==null? loM+lo/100 : NaN;
+  const hc= P? hi : cents;   // the pitch itself: the lanes draw it against the key (warpMidi)
+  const mh= isFinite(hc)&&hiM!==null? hiM+hc/100 : NaN, ml= isFinite(lo)&&loM!==null? loM+lo/100 : NaN;
   { const H0={t,cents,c2,hi,lo,db,m:voiced? midi : NaN,mh,ml,v:voiced||!!LV.pv,tent:!LV.pv&&!!LV.tent};
     LV.hist.push(H0); const A=LV.hall||(LV.hall=[]); if(A.length<400000) A.push(H0); }   // all of it, for playing the take back (lvPlayRuler)
   const cut=t-LV_SPAN-1;
@@ -10030,7 +10092,14 @@ function drawLanes(cv,keys,src,opt){
   if(!c) return;
   const HS= src? src.hist : LV? LV.hist : null;
   const id=cv.id, now= src? src.now : LV? (performance.now()-LV.t0)/1000 : 0;
-  const tracks=keys.map(k=> HS? laneFix(k,laneTrack(k,false,HS,now),src) : []);
+  // one voice: its pitch against the key of each moment (warpMidi) - the analysed take's staff, else the live one
+  let HW=HS;
+  if(HS&&keys.length===1&&KEY_TUNE==="key"){
+    const ev= src&&!NOW0? S.staff : window.LVS&&LVS.lv===LV? LVS.ev : null, kn=keys[0];   // (the paused take played back: the live staff's)
+    const K0= ev&&ev.length? null : (LV&&LV.lsc&&LV.lsc.kidx!=null? KEYS[LV.lsc.kidx] : null);
+    if(ev&&ev.length||K0) HW=HS.map(p=>{ const v=p[kn]; if(!p.v||!isFinite(v)) return p; const q=Object.assign({},p); q[kn]=warpMidi(v,K0||keyAt(ev,p.t)); return q; });
+  }
+  const tracks=keys.map(k=> HS? laneFix(k,laneTrack(k,false,HW,now),src) : []);
   const P=LANE_POS[id]||(LANE_POS[id]={c:INSTR.open[1]+5,v:0,k:NaN,goal:NaN,lh:NaN,t:performance.now()});
   const dt=Math.min(0.1,(performance.now()-P.t)/1000); P.t=performance.now();
   if(P.lv!==HS){ P.lv=HS; P.k=NaN; P.goal=NaN; P.v=0; }
@@ -10093,7 +10162,7 @@ function drawLanes(cv,keys,src,opt){
   // a dotted grey line. A bow change on the same note does not start a new run.
   const draw=(faint,key,track)=>{
     const runs=[]; let run=null, prev=null;
-    for(const p of faint? laneTrack(key,true,HS,now) : track){
+    for(const p of faint? laneTrack(key,true,HW,now) : track){
       const v=p.v, k=p.k;
       if(prev&&p.t-prev.t>LANE_BREAK) prev=null;
       const x=X(p.t);
@@ -10526,6 +10595,8 @@ function xKeys(ev){
 }
 function staffModel(N){
   const ev=N.map((n,k)=>{
+    if(n.c0!=null&&n.cents===n.cK) n.cents=n.c0;   // the key is found on the piano's readings
+    if(n.second&&n.second.c0!=null&&n.second.cents===n.second.cK) n.second.cents=n.second.c0;
     const ps=[{midi:n.target,cents:n.cents,src:n}];
     if(n.second) ps.push({midi:n.second.midi,cents:n.second.cents,src:n.second});
     // the upper note of a pair against the pure interval above the lower (dsPure)
@@ -10537,6 +10608,8 @@ function staffModel(N){
   ev.forEach((e,i)=>{
     e.key=keys[i];
     const K=KEYS[e.key];
+    keyApply(e.n,K);   // each note against its place in this key (keyOff)
+    const pu=dsPure(e.n); e.ps.forEach(p=>{ if(!(pu&&p.src===(pu.top==="self"? e.n : e.n.second))) p.cents=p.src.cents; });
     e.heads=e.ps.map(p=>{
       const sp=spell(p.midi,K);
       p.src.sname=sp.name;
@@ -13569,6 +13642,7 @@ document.querySelectorAll("#themeSel button").forEach(b=>b.onclick=()=>{
 });
 document.querySelectorAll("#dsSel button").forEach(b=>b.onclick=()=>setDsMode(b.dataset.v));
 document.querySelectorAll("#dsTune button").forEach(b=>{ b.onclick=()=>setDsTune(b.dataset.v); b.setAttribute("aria-pressed",String(b.dataset.v===DS_TUNE)); });
+document.querySelectorAll("#keyTune button").forEach(b=>{ b.onclick=()=>setKeyTune(b.dataset.v); b.setAttribute("aria-pressed",String(b.dataset.v===KEY_TUNE)); });
 setDsMode(DS_MODE);
 queueMicrotask(()=>clockHome());
 /* The sidebar opens out over the lanes and back from the arrowhead between
@@ -13703,6 +13777,7 @@ function lvStaffDraw(N){
     if(e.accW<ST_ACC){ e.accW=ST_ACC; e.w=ST_NOTE+e.accW+e.shift; }
   });
   lvSumPaint(settled);
+  LVS.ev=ev;   // each note's key, for the lanes (keyAt)
   LVS.kidx= ev.length? ev[ev.length-1].key : null;   // the key now, for the names in the column (liveName)
   const sc=0.88, W=Wp/sc;    // a little under the size the Analyze staff is drawn at
   // each line keeps room for the widest clef and a signature of two, so a clef or key guessed again moves no notes
