@@ -4369,7 +4369,24 @@ function* measureNotesG(notes,midi,frames,x,fft,re,im,hann0){
         nt.octB=octBeat(H,5);
         nt.octOff= Of.length>=4? Math.abs(median(Of)) : NaN;
         nt.octF=refinePeak(sp.mag,sp.binHz,sp.half,frames[cf].f0*2)||frames[cf].f0*2;
-        if((nt.octR>OCT_NOTE||nt.octR>=OCT_SOFT&&nt.octB>=OCT_BEAT||nt.octOff>=OCT_OFF&&nt.octR>=OCT_OFF_LIFT)&&!octFlat(nt)) octSet(nt);
+        if((nt.octR>OCT_NOTE||nt.octR>=OCT_SOFT&&nt.octB>=OCT_BEAT||nt.octOff>=OCT_OFF&&nt.octR>=OCT_OFF_LIFT
+            ||nt.target<=OCT_LOW&&nt.octOff>=OCT_OFF_LOW&&nt.octR>=OCT_OFF_LIFT)&&!octFlat(nt)) octSet(nt);
+      }
+      // A low octave the pair search took up from single frames: two strings only if, over the note, its even
+      // partials sit off the odd ones' curve (octFlat) - a low single note's own second partial is 2:1 to the cent,
+      // and the search took F2 and F#2 played alone for octaves with F3 and F#3 (Iowa's cello: their even partials
+      // 0.06-0.60 cents off, the octaves it found 1.8-9.9)
+      else if(nt.second&&INSTR.manyPart&&Math.abs(nt.second.midi-nt.target)===12&&Math.min(nt.target,nt.second.midi)<=OCT_LOW){
+        const lo=Math.min(nt.target,nt.second.midi), O=[], step=Math.max(1,Math.floor(core.length/OCT_FRAMES));
+        for(let q=0;q<core.length;q+=step){
+          const j=core[q], f=frames[j].f0; if(!(f>0)) continue;
+          const m=69+12*Math.log2(f/S.aref), fl= Math.abs(m-lo)<0.5? f : Math.abs(m-lo-12)<0.5? f/2 : NaN;
+          if(!isFinite(fl)) continue;
+          const so=specAt(x,j*HOP+WIN/2,fft,re,im,hann0,magO);
+          O.push(evenOffset(so.mag,so.binHz,so.half,so.mx,fl));
+        }
+        const Of=O.filter(isFinite); nt.octOff= Of.length>=4? Math.abs(median(Of)) : NaN;
+        if(nt.octOff<OCT_FLAT&&nt.second.midi>nt.target){ nt.second=null; nt.multi=false; nt.pairOther=null; }
       }
       if(nt.second) trackPartner(nt,x,frames,fft,re,im,hann,S.aref);
     }
@@ -5410,6 +5427,10 @@ const OCT_FRAMES=9;              // frames across a note its octave is judged on
 const OCT_OFF=3;                // cents the even partials sit off the odd ones' curve that only two strings give
 const OCT_FLAT=0.7;             // cents under which they sit on it: one string
 const OCT_OFF_LIFT=0.9;          // the lift a note off that curve still needs: a player's notes played alone lift 0.4-0.8
+/* Low down (E3 and under) less offset will do: Iowa's cello octaves from D2 to A2, the top note 6 dB under the bottom
+   one, were missed at 1.4-2.9 cents off, while the low notes played alone sat at 0.34 or under (a player's at 1.1 at
+   most). (2026-11-29) */
+const OCT_OFF_LOW=1.3;
 const OCT_ONE=0.5;               // cents: a note whose even partials sit this close over the whole of it is one string
 const OCT_LOW=52;                // highest note that is held to that (E3): where single notes lift their even partials most
 const OCT_LINE=1.1;              // the lift, over a whole note, that beside an octave reads as one in Analyze
