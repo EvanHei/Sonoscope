@@ -1232,7 +1232,7 @@ canvas{display:block;width:100%}
 @media (prefers-reduced-motion:reduce){.pssk,.pssk b,.pssk i{transition:none}}
 .pbtunew{display:inline-flex;align-items:center;gap:9px;flex:none;order:20;margin-left:auto;position:relative}   /* at the right of the row */
 .pbtunel{cursor:pointer}
-/* Calibrate, then Import and Export, in one line at the right of the player's row: the Export box's right edge the staff's */
+/* Correct pitch, then Import and Export, in one line at the right of the player's row: the Export box's right edge the staff's */
 .pctl:has(.pbside){height:auto;min-height:50px}
 .pbside{order:20;margin-left:auto;display:flex;flex-direction:row;align-items:center;gap:16px;flex:none}
 .pbside .pbtunew{order:-1;margin-left:0}
@@ -2373,7 +2373,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
         </ul>
       </div>
       <div class="pbside"><div class="pbio"><button type="button" class="pbiob" id="pbImp" aria-label="Import a take" data-tip="Import a take"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.5V2"/><path d="M4.8 5.2 8 2l3.2 3.2"/><path d="M2.5 9v4.5h11V9"/></svg></button><button type="button" class="pbiob" id="pbExp" aria-label="Export this take" data-tip="Export this take"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8.5"/><path d="M4.8 7.3 8 10.5l3.2-3.2"/><path d="M2.5 9v4.5h11V9"/></svg></button></div>
-      <div class="pbtunew" id="pbTune" data-tip="Hear every note exactly in tune"><span class="pbtunel">Calibrate</span><button type="button" class="tsw" role="switch" aria-checked="false" aria-label="Calibrate"><i></i></button></div></div>
+      <div class="pbtunew" id="pbTune" data-tip="Hear every note exactly in tune"><span class="pbtunel">Correct pitch</span><button type="button" class="tsw" role="switch" aria-checked="false" aria-label="Correct pitch"><i></i></button></div></div>
       <span class="ptime" id="pbTime">0:00 / 0:00</span>
       <button class="btn pundo" id="rsUndo" hidden title="Put back the last note removed (Ctrl+Z)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6h7a4 4 0 0 1 0 8H7"/></svg>Undo
@@ -15586,7 +15586,7 @@ function tourSteps(){
     {v:"vMain", go:()=>tourTab("full"), el:()=>$("lvBox"), t:"Notes", p:"Each note shows how many cents sharp (+) or flat (−) it was. Click a note's trash icon to remove a false reading."},
     {v:"vMain", go:()=>tourTab("int"), el:()=>$("rsRail"), t:"Intonation", p:"Notes ranked by their average miss. Tap one to list every time you played it."},
     {v:"vMain", go:()=>tourTab("rhy"), el:()=>$("rgTempo"), t:"Rhythm", p:"Tempo and meter are estimated. If either looks wrong, pick another and the staff is rewritten."},
-    {v:"vMain", go:()=>tourTab("full"), el:()=>$("pbTune"), t:"Calibrate", p:"Hear the take with every note moved exactly in tune."},
+    {v:"vMain", go:()=>tourTab("full"), el:()=>$("pbTune"), t:"Correct pitch", p:"Hear the take with every note moved exactly in tune."},
     {v:"vMain", el:()=>q(".pbio"), t:"Save and open", p:"Export saves the take. Import it later to keep recording where it ended, or drag and drop the file on the page."},
   ] : [
     {v:"vMain", el:()=>$("rec"), t:"Record", p:"Pause any time: the take is read, and Record carries on from there."},
