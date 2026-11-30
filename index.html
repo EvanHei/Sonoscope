@@ -2223,7 +2223,6 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
       <div class="grid2">
         <div class="cell vibc"><span class="lbl">Vibrato Rate</span><b class="num" id="lvVib">0.0 Hz</b></div>
         <div class="cell vibc"><span class="lbl">Vibrato Depth</span><b class="num" id="lvDep">0 &cent;</b></div>
-        <div class="cell"><span class="lbl">Dynamic</span><b class="lvdyn" id="lvLvl">-</b></div>
       </div>
       <!-- the lower note of a double stop: its own readings, under the upper's -->
       <div class="rail2">
@@ -2237,7 +2236,6 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
         <div class="grid2">
           <div class="cell vibc"><span class="lbl">Vibrato Rate</span><b class="num" id="lvVib2">0.0 Hz</b></div>
           <div class="cell vibc"><span class="lbl">Vibrato Depth</span><b class="num" id="lvDep2">0 &cent;</b></div>
-          <div class="cell"><span class="lbl">Dynamic</span><b class="lvdyn" id="lvLvl2">-</b></div>
         </div>
       </div>
     </aside>
@@ -2249,9 +2247,6 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
     <div class="lvrow" id="lvRow1">
       <div class="lvinfo">
         <i class="lvslot" data-id="lvNote"></i>
-        <div class="lvst">
-          <div class="cell"><span class="lbl">Dynamic</span><i class="lvslot" data-id="lvLvl"></i></div>
-        </div>
       </div>
       <div class="lvm" aria-hidden="true">
         <span class="lvm-end">&#9837;</span>
@@ -2266,9 +2261,6 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
     <div class="lvrow lvrow2" id="lvRow2">
       <div class="lvinfo">
         <i class="lvslot" data-id="lvNote2"></i>
-        <div class="lvst">
-          <div class="cell"><span class="lbl">Dynamic</span><i class="lvslot" data-id="lvLvl2"></i></div>
-        </div>
       </div>
       <div class="lvm" aria-hidden="true">
         <span class="lvm-end">&#9837;</span>
@@ -11020,7 +11012,7 @@ function drawStaff(){
     const top=y+above, bot=top+4*ST_G, cy=bot+below+12;
     const yEnd=cy+(rows-1)*15+8;
     const last=si===sys.length-1;
-    const x1= last? Math.min(W-ST_PAD,sy.x+10) : W-ST_PAD;
+    const x1= last? Math.min(W-ST_PAD,sy.x+10) : W-ST_PAD, x1Line=x1;
 
     for(let l=0;l<5;l++) out+=`<line class="stl" x1="${ST_PAD}" x2="${f1(x1)}" y1="${f1(top+l*ST_G)}" y2="${f1(top+l*ST_G)}"/>`;
     out+=`<line class="stbar" x1="${ST_PAD+0.5}" x2="${ST_PAD+0.5}" y1="${f1(top)}" y2="${f1(bot)}"/>`;
@@ -11028,8 +11020,15 @@ function drawStaff(){
     out+=clefSVG(sy.clef,cx0,bot,1);
     out+=sigSVG(KEYS[sy.key].k,sy.clef,cx0+clefFit(sy.clef,1).w+10,bot,0).svg;
 
-    let clef=sy.clef, markEnd=-1e9;    // where the last marking ended: the next never overlaps it
-    const marked=sy.items.some(it=>it.t==="note"&&(mark[it.i]||mark.hp&&mark.hp[it.i]));
+    let clef=sy.clef;
+    const ym=yEnd+15, HO=6;
+    // where each note sits on this line: its head, and the end of its last piece
+    const nx={}, nxe={};
+    for(const it of sy.items) if(it.t==="note"||it.t==="cont"){
+      if(it.t==="note"&&!(it.i in nx)) nx[it.i]=it.x+ev[it.i].accW;
+      nxe[it.i]=it.x+it.w;
+    }
+    let marked=false;
     for(const it of sy.items){
       if(it.t==="clef"){
         clef=ev[it.i].clef;
@@ -11049,28 +11048,29 @@ function drawStaff(){
         out+=rgRestSVG(ev[it.i],ev[it.i].rests[it.j],it.x,top);
       }else{
         out+=noteSVG(ev[it.i],it.x,bot,cy,top-above+4,yEnd-4,yEnd+6);
-        const m=mark[it.i], hp=mark.hp&&mark.hp[it.i];
-        if(m||hp){
-          const mx0=Math.max(it.x+ev[it.i].accW+6,markEnd+8);
-          if(m){ out+=dynSVG(m,mx0,yEnd+22); markEnd=mx0+m.length*(BRAVURA? 15 : 12); }
-          else markEnd=mx0-6;
-          if(hp){
-            const x0=markEnd+6, x1=x0+HP_W, ym=yEnd+22-7, o=6;
-            out+= hp.up
-              ? `<path class="sthp" d="M${f1(x1)} ${f1(ym-o)}L${f1(x0)} ${f1(ym)}L${f1(x1)} ${f1(ym+o)}"/>`
-              : `<path class="sthp" d="M${f1(x0)} ${f1(ym-o)}L${f1(x1)} ${f1(ym)}L${f1(x0)} ${f1(ym+o)}"/>`;
-            out+=dynSVG(hp.end,x1+6,yEnd+22);
-            markEnd=x1+6+hp.end.length*(BRAVURA? 15 : 12);
-          }
+        const hp=mark.hp[it.i];
+        if(hp&&nx[it.i]===it.x+ev[it.i].accW){
+          const x0=it.x+ev[it.i].accW+2, x1=Math.max(x0+HP_W,(nxe[it.i]||0)-4);
+          out+=hpSVG(x0,x1,ym,hp.up? 0 : HO,hp.up? HO : 0); marked=true;
         }
       }
+    }
+    // a hairpin across notes: the part of it on this line, open as far as it has come
+    const lo=ka, hi=kb, xL=cx0+clefFit(sy.clef,1).w+10+sigW(KEYS[sy.key].k,0)+8;
+    for(const sp of mark.span){
+      if(sp.b<lo||sp.a>hi) continue;
+      const x0= sp.a>=lo? nx[sp.a]+2 : xL, x1= sp.b<=hi? nx[sp.b]+2 : x1Line-2;
+      if(!(x1>x0+4)) continue;
+      const f0= sp.a>=lo? 0 : (lo-sp.a)/(sp.b-sp.a), f1_= sp.b<=hi? 1 : (hi+1-sp.a)/(sp.b-sp.a);
+      const o0=HO*(sp.up? f0 : 1-f0), o1=HO*(sp.up? Math.min(1,f1_) : 1-Math.min(1,f1_));
+      out+=hpSVG(x0,Math.max(x1,x0+(sp.a>=lo&&sp.b<=hi? HP_W : 0)),ym,o0,o1); marked=true;
     }
     if(RM) out+=rgMarks(sy,ev,bot,top,RM,si===0? cx0+clefFit(sy.clef,1).w+10+sigW(KEYS[sy.key].k,0)+20 : -1);
     if(last&&!(LV&&!LV.paused)){   // the closing bar: recording, the staff is left open
       out+=`<line class="stbar" x1="${f1(x1-6)}" x2="${f1(x1-6)}" y1="${f1(top)}" y2="${f1(bot)}"/>`;
       out+=`<line class="stbar thick" x1="${f1(x1-1.5)}" x2="${f1(x1-1.5)}" y1="${f1(top)}" y2="${f1(bot)}"/>`;
     }
-    y=yEnd+(marked? 40 : 16);                 // room under the cents for any marking
+    y=yEnd+(marked? 30 : 16);                 // room under the cents for any hairpin
     rowsO.push({s:out.slice(o0),y0,y1:y,a:ka,b:kb});
     out=out.slice(0,o0);
   });
@@ -11197,6 +11197,7 @@ function dynMarkSpl(spl,prev,B,hyst){
 }
 function liveDyn(sfx,db){
   const el=$("lvLvl"+sfx);
+  if(!el) return;                // the live dynamic is no longer shown
   let m=null, x=NaN;
   if(LV){
     const D=dynState(), dt=1/LV_HZ;
@@ -11256,66 +11257,65 @@ if(document.fonts&&document.fonts.load){
     if(BRAVURA&&curView==="vResults") drawStaff();
   }).catch(()=>{});
 }
+/* The staff writes how the playing grows and fades, as hairpins, not the
+   markings themselves (pp to ff). A passage that rises or falls by HPX_DB or
+   more over HPX_T seconds or more gets a hairpin across its notes: each note
+   is judged by the notes around it (DYN_WIN seconds), slivers and tails left
+   out, and a turn is only taken once the level has come back HPX_DB from
+   its height or depth. A single long note that grows or fades by HP_DB or
+   more, and is not under one already, gets its own. */
+const HPX_DB=6, HPX_T=1.0, HPX_FLAT=1.5;
 function dynMarks(ev){
-  const mark={};
-  // By the player's own markings where they are set. Their markings lie only
-  // a few dB apart and one note to the next varies about as much, so a note
-  // is judged by the notes around it (DYN_WIN seconds), slivers and tails
-  // left out, and a marking that does not last DYN_LAST seconds is not
-  // written: a player marks a passage, not each note.
+  const mark={hp:{},span:[]};
   const ME=DYN_ME[INSTR.name];
-  if(ME){
-    const L=ev.map(e=>{
-      const n=e.n, use=isFinite(n.dbA)&&n.t1-n.t0>=0.15;
-      return {t:(n.t0+n.t1)/2,t0:n.t0,db:use? n.dbA : NaN};
-    });
-    const sm=L.map(a=>{
-      const w=L.filter(b=>isFinite(b.db)&&Math.abs(b.t-a.t)<=DYN_WIN/2).map(b=>b.db);
-      return w.length? median(w) : NaN;
-    });
-    let prev=null;
-    const m=sm.map(db=>{ if(isFinite(db)) prev=dynMarkMe(db,prev,ME,DYN_HYST); return prev; });
-    // runs of one marking; a short one takes the marking before it
-    const runs=[];
-    m.forEach((k,i)=>{ if(!k) return; const r=runs[runs.length-1]; if(r&&r.k===k) r.b=i; else runs.push({k,a:i,b:i}); });
-    const keep=[];
-    runs.forEach((r,j)=>{
-      const end= j+1<runs.length? L[runs[j+1].a].t0 : L[r.b].t0+(ev[r.b].n.t1-ev[r.b].n.t0);
-      if(end-L[r.a].t0>=DYN_LAST||!keep.length) keep.push(r);
-    });
-    let last=null;
-    keep.forEach(r=>{ if(r.k!==last) mark[r.a]=r.k; last=r.k; });
-    // A note that grows or fades by HP_DB or more is written as its start's
-    // marking, a hairpin, and its end's marking.
-    mark.hp={};
-    ev.forEach((e,i)=>{
-      const n=e.n, a=n.dbA0, b=n.dbA1;
-      if(!isFinite(a)||!isFinite(b)||Math.abs(b-a)<HP_DB) return;
-      const m0=dynMarkMe(a,null,ME,0), m1=dynMarkMe(b,null,ME,0);
-      if(m0===m1) return;
-      mark[i]=m0; mark.hp[i]={up:b>a,end:m1};
-    });
-    // the start's marking only where it says something new
-    let cur=null;
-    ev.forEach((e,i)=>{
-      const h=mark.hp[i];
-      if(h){ if(mark[i]===cur) delete mark[i]; cur=h.end; }
-      else if(mark[i]) cur=mark[i];
-    });
-    return mark;
+  const L=ev.map(e=>{
+    const n=e.n, db= ME? n.dbA : n.avgDb, use=isFinite(db)&&n.t1-n.t0>=0.15;
+    return {t:(n.t0+n.t1)/2,t0:n.t0,db:use? db : NaN};
+  });
+  const sm=L.map(a=>{
+    const w=L.filter(b=>isFinite(b.db)&&Math.abs(b.t-a.t)<=DYN_WIN/2).map(b=>b.db);
+    return w.length? median(w) : NaN;
+  });
+  // the turns: where the level, having risen (or fallen), comes back HPX_DB
+  const idx=sm.map((v,i)=>i).filter(i=>isFinite(sm[i]));
+  if(idx.length>1){
+    const turns=[];
+    let lo=idx[0], hi=idx[0], dir=0, ext=idx[0];
+    for(const i of idx){
+      const v=sm[i];
+      if(!dir){
+        if(v>sm[hi]) hi=i;
+        if(v<sm[lo]) lo=i;
+        if(sm[hi]-sm[lo]>=HPX_DB){ dir= hi>lo? 1 : -1; turns.push(dir>0? lo : hi); ext=i; }
+      }else if(dir*(v-sm[ext])>0) ext=i;
+      else if(dir*(sm[ext]-v)>=HPX_DB){ turns.push(ext); dir=-dir; ext=i; }
+    }
+    if(dir) turns.push(ext);
+    for(let k=0;k+1<turns.length;k++){
+      let a=turns[k], b=turns[k+1];
+      const d=sm[b]-sm[a];
+      // a level held before or after the change is not part of it
+      const near=(i,j)=>isFinite(sm[i])&&Math.abs(sm[i]-sm[j])<=HPX_FLAT;
+      while(a+1<b&&near(a+1,turns[k])) a++;
+      while(b-1>a&&near(b-1,turns[k+1])) b--;
+      if(b>a&&Math.abs(d)>=HPX_DB&&L[b].t0-L[a].t0>=HPX_T) mark.span.push({a,b,up:d>0});
+    }
   }
-  const lv=ev.map(e=>e.n.avgDb).filter(isFinite);
-  if(!lv.length) return mark;
-  const ref=median(lv);
-  let prev=null;
+  const under=i=>mark.span.some(s=>i>=s.a&&i<=s.b);
   ev.forEach((e,i)=>{
-    const db=e.n.avgDb;
-    if(!isFinite(db)) return;
-    const m=dynMark(db,prev,ref);
-    if(m!==prev) mark[i]=m;
-    prev=m;
+    const n=e.n, a=n.dbA0, b=n.dbA1;
+    if(!isFinite(a)||!isFinite(b)||Math.abs(b-a)<HP_DB||under(i)) return;
+    mark.hp[i]={up:b>a};
   });
   return mark;
+}
+// a hairpin from x0 to x1, open by o0 at its start and o1 at its end
+function hpSVG(x0,x1,ym,o0,o1){
+  const p=(xa,oa,xb,ob)=>`M${f1(xa)} ${f1(ym-oa)}L${f1(xb)} ${f1(ym-ob)}`;
+  const d= o0<0.5? `M${f1(x1)} ${f1(ym-o1)}L${f1(x0)} ${f1(ym)}L${f1(x1)} ${f1(ym+o1)}`
+         : o1<0.5? `M${f1(x0)} ${f1(ym-o0)}L${f1(x1)} ${f1(ym)}L${f1(x0)} ${f1(ym+o0)}`
+         : p(x0,o0,x1,o1)+`M${f1(x0)} ${f1(ym+o0)}L${f1(x1)} ${f1(ym+o1)}`;
+  return `<path class="sthp" d="${d}"/>`;
 }
 $("staffSvg").addEventListener("click",e=>{
   const d=e.target.closest(".sndel");
@@ -14839,7 +14839,7 @@ new MutationObserver(lvBtnHome).observe($("lvBox"),{attributes:true,attributeFil
     const add=[]; for(const r of R) if(r.selectorText&&r.selectorText.includes("#staffSvg")&&!/sndel|:hover/.test(r.selectorText)) add.push(r.cssText.replace(/#staffSvg/g,"#lvStaffSvg"));
     add.forEach(t=>{ try{ ss.insertRule(t,ss.cssRules.length); }catch(err){} });
   }
-  { const side=document.createElement("aside"); side.className="lvside"; side.innerHTML='<div class="lvsl"><canvas id="lvNow"></canvas></div><div class="lvsd"><div class="lvr lvr1"><span class="c0"><i class="lvslot" data-id="lvNote"></i><span class="dsl">&thinsp;/&thinsp;</span><i class="lvslot" data-id="lvNote2"></i></span><div class="st"><span class="lbl">Vibrato rate</span><i class="lvslot" data-id="lvVib"></i></div><div class="st"><span class="lbl">Vibrato depth</span><i class="lvslot" data-id="lvDep"></i></div><div class="st"><span class="lbl">Dynamic</span><i class="lvslot" data-id="lvLvl"></i></div></div><div class="lvr lvr2"><span class="c0"></span><div class="st"><span class="lbl">Vibrato rate</span><i class="lvslot" data-id="lvVib2"></i></div><div class="st"><span class="lbl">Vibrato depth</span><i class="lvslot" data-id="lvDep2"></i></div><div class="st"><span class="lbl">Dynamic</span><i class="lvslot" data-id="lvLvl2"></i></div></div><div class="lvbtn"><div class="lvr lvsum"><div class="st"><span class="lbl">Average Error</span><b class="num" id="lvMean">-</b></div><div class="st"><span class="lbl">Within 10 &cent;</span><b class="num" id="lvIn">-</b></div></div></div></div>'; $("lvBox").closest(".split").appendChild(side); }
+  { const side=document.createElement("aside"); side.className="lvside"; side.innerHTML='<div class="lvsl"><canvas id="lvNow"></canvas></div><div class="lvsd"><div class="lvr lvr1"><span class="c0"><i class="lvslot" data-id="lvNote"></i><span class="dsl">&thinsp;/&thinsp;</span><i class="lvslot" data-id="lvNote2"></i></span><div class="st"><span class="lbl">Vibrato rate</span><i class="lvslot" data-id="lvVib"></i></div><div class="st"><span class="lbl">Vibrato depth</span><i class="lvslot" data-id="lvDep"></i></div></div><div class="lvr lvr2"><span class="c0"></span><div class="st"><span class="lbl">Vibrato rate</span><i class="lvslot" data-id="lvVib2"></i></div><div class="st"><span class="lbl">Vibrato depth</span><i class="lvslot" data-id="lvDep2"></i></div></div><div class="lvbtn"><div class="lvr lvsum"><div class="st"><span class="lbl">Average Error</span><b class="num" id="lvMean">-</b></div><div class="st"><span class="lbl">Within 10 &cent;</span><b class="num" id="lvIn">-</b></div></div></div></div>'; $("lvBox").closest(".split").appendChild(side); }
   // the ruler beside the staff drawn again whenever it changes size or comes into view, so it is never stretched
   if(window.ResizeObserver&&$("lvNow")){ let w0=-1,h0=-1; new ResizeObserver(()=>{ const c=$("lvNow"); if(!c||(c.clientWidth===w0&&c.clientHeight===h0)) return; w0=c.clientWidth; h0=c.clientHeight; lvRulerRedo(); }).observe($("lvNow")); }
   if(!window.VC_PHONE) lvBgWarm();     // the staff's note model built ahead, while idle (not on a phone)
