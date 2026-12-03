@@ -6595,9 +6595,12 @@ document.addEventListener("visibilitychange",()=>{ if(!document.hidden) wakeSync
    page timer, so the beat stays even however busy the page is. The pump that
    tops the queue up is a page timer, and browsers slow those to about once a
    second in a background tab, so a full second is queued. Anything waiting
-   can be taken back, so a deep queue still stops dead and retimes at once. */
+   can be taken back, so a deep queue still stops dead and retimes at once.
+   No take being recorded, MT_AHEAD_IDLE is queued: a paused take's reading
+   (pzaStart) holds the page up for up to a second and a half now and then,
+   and with one second queued the beats ran out and some were not played. */
 const MT_MIN=1, MT_MAX=300, RH_MIN=30;   // the metronome from 1 a minute; the rhythm check from 30
-const MT_AHEAD=1.0;
+const MT_AHEAD=1.0, MT_AHEAD_IDLE=3.0;
 /* The clicks run on a grid: `beat` is the time of the beat being worked
    through and `idx` which of its clicks comes next, 0 being the beat itself.
    Every click is placed from the beat it belongs to rather than by adding
@@ -6691,11 +6694,17 @@ function mtFlush(from){
   MT.q=keep;
 }
 function mtPump(){
-  const now=ac().currentTime, spb=60/mtBpm(), n=MT.sub, quiet=mtaQuiet(now);
+  const now=ac().currentTime, spb=60/mtBpm(), n=MT.sub, quiet=mtaQuiet(now), ahead= LV&&!LV.paused? MT_AHEAD : MT_AHEAD_IDLE;
   for(;;){
     const t=MT.beat+MT.idx*spb/n;
-    if(t<now&&!(quiet&&now-t<2)){ MT.beat=now+0.03; MT.idx=0; continue; }       // after a stall
-    if(t>=now+(quiet? 0.03 : MT_AHEAD)) break;
+    // after a stall: on from the next click on the grid, the beat where it would have been - not a new beat from now
+    if(t<now&&!(quiet&&now-t<2)){
+      const k=Math.ceil((now+0.03-t)/(spb/n));
+      if(k>4000){ MT.beat=now+0.03; MT.idx=0; continue; }   // long gone (a tab in the background): from now
+      for(let j=0;j<k;j++) if(++MT.idx>=n){ MT.idx=0; MT.beat+=spb; MT.bi++; }
+      continue;
+    }
+    if(t>=now+(quiet? 0.03 : ahead)) break;
     if(!quiet) mtClick(t, MT.idx>0? 0 : MT.bar>1&&mtInBar(MT.bi)===0? 2 : 1, MT.bi, true);
     if(++MT.idx>=n){ MT.idx=0; MT.beat+=spb; MT.bi++; }
   }
@@ -7448,6 +7457,8 @@ function resumeLive(){
   LV.t0+=performance.now()-LV.paused; LV.sfG=null;
   LV.acPause.push([LV.acP,ac().currentTime]);
   LV.paused=0;
+  // clicks queued while paused that sound now the take goes on: on its list, to be taken out again (as at its start)
+  { const c=ac().currentTime; for(const q of MT.q) if(q.t>=c&&q.k!=null&&!LV.clicks.some(k=>k.t===q.t)) LV.clicks.push({t:q.t,k:q.k,g:q.g}); }
   try{ if(LV.mr&&LV.mr.state==="paused") LV.mr.resume(); }catch(err){}
   sfFeed(true);
   setPaused(false);
@@ -14397,11 +14408,16 @@ function pzaLiveDue(L,buf){
 /* Paused: the live staff's reader finishes the take's last notes before the whole take is read - those notes had
    stayed faint and scattered until recording or playing again (up to 5 s; the reader needs well under 1). */
 async function pzaLiveSettle(L,buf){
-  const t0=performance.now();
+  const t0=performance.now(); let was="", still=performance.now();
   while(performance.now()-t0<5000&&LV===L&&L.paused){
     const behind=buf.duration-0.4-(LVS.bgEnd||0), prov=lvProv().length;
     if(!LVBG_BUSY&&!LVBG_AGAIN&&(behind<=0||!prov)) break;
     const pi=window.preInfo&&window.preInfo(); if(!LVBG_BUSY&&!LVBG_AGAIN&&(!pi||pi.done)) break;   // its reader finished: nothing more will come
+    // nothing new for a while, the reader resting: the last notes are left to the whole take's reading (they had held
+    // it up the full 5 s - the reader stops short of a paused take's end)
+    const now=(LVS.bgEnd||0)+"|"+prov+"|"+JSON.stringify(pi||"");
+    if(now!==was||LVBG_BUSY||LVBG_AGAIN){ was=now; still=performance.now(); }
+    else if(performance.now()-still>1200) break;
     await new Promise(r=>setTimeout(r,100));
   }
 }
@@ -14413,13 +14429,15 @@ async function lvPlayOpen(){
   try{ buf=await takeAudio(L,new Blob(L.chunks,{type:(L.mr&&L.mr.mimeType)||"audio/webm"})); }catch(err){ return; }
   if(tok!==LVP.tok||LV!==L||!(L.paused||ONE_REC)) return;
   const wasOpen=LVP.open&&LVP.buf, at0=PB.at;   // already up - only its take grows
+  // playing (pressed just after the pause, on the take as it last was): goes on where it is, on the take up to the pause
+  const go= wasOpen&&(PB.on||PB.want)&&S.buf===LVP.buf? pbPos() : null;
   if(!LVP.saved) LVP.saved={buf:S.buf,dur:S.dur,at:PB.at,range:HL.range};
   if(!PZA.snap){ PZA.snap={...S}; PZA.snapAt=PB.at; PZA.snapRange=HL.range; }
   PZA.pbuf=buf;
   S.buf=buf; S.dur=buf.duration; LVP.buf=buf; HL.range=null;
   LVP.open=true; LVP.cur=null;
   pbReset();
-  if(wasOpen){ PB.at=Math.min(at0||0,buf.duration); try{ pbPaint(); }catch(err){}
+  if(wasOpen){ PB.at=Math.min(go!=null? go : at0||0,buf.duration); try{ if(go!=null&&PB.at<buf.duration-0.02) pbPlay(); else pbPaint(); }catch(err){}
     { const sl=$("lvPlay"); if(sl&&!sl.classList.contains("shown")) sl.classList.add("shown"); }   // its pop-ups over the staff (a refresh in its first 380 ms had left it clipping them)
     if(PB_AFTER&&L.paused){ const f=PB_AFTER; PB_AFTER=null; f(); }
     if(EXP_AFTER&&L.paused){ EXP_AFTER=false; pbExport(); }
@@ -14481,7 +14499,10 @@ function lvGlided(N){
 // the note under the playhead, lit; playing, kept in sight
 function lvPlayCur(off){
   const t=pbPos(), N=lvDrawn();
-  const n= off||!(PB.on||PB.at>0)? null : N.find(n=>t>=n.t0&&t<n.t1)||null;
+  let n= off||!(PB.on||PB.at>0)? null : N.find(n=>t>=n.t0&&t<n.t1)||null;
+  // none written there yet: the faint note there, if any - whatever the staff shows is lit (its times are the live
+  // clock's, ahead of the recording's by fixDt)
+  if(!n&&!off&&(PB.on||PB.at>0)){ const pi=window.preInfo&&window.preInfo(), u=t+((pi&&pi.fixDt)||0); n=lvProv().find(n=>u>=n.t0&&u<n.t1)||null; }
   const g= n? LVS.el.get("n"+n.key) : null, sn= g&&g.querySelector(".sn");
   if(LVP.cur===sn) return;
   if(LVP.cur) LVP.cur.classList.remove("cur");
@@ -16048,8 +16069,9 @@ function sfStream(tf,K,sr){
       if(fin) T=Math.floor(n16/HOP);
       const fl= fin? T : Math.max(0,Math.floor((n16-1024)/HOP)+1);
       F=grow(F,fl*HB*3);
+      let yt=performance.now();
       while(nF<fl){ frame(nF, fin? Math.min(T*HOP,n16) : n16); nF++;
-        if(nF%500===0&&o.yieldFn) await o.yieldFn();
+        if(o.yieldFn&&(nF%500===0||o.breath&&performance.now()-yt>o.breath)){ await o.yieldFn(); yt=performance.now(); }
         if((nF&15)===0&&late()) return false; }
       // the network, a block once the frames either side of it are there
       if(!L) L=layers(tf,K);
@@ -24800,32 +24822,38 @@ window.preSnap=async(L,buf)=>{
   let x=null; try{ x=await preRest(P,buf); }catch(err){ return String(err); }
   if(!x) return "no signal";
   const sf=P.sf.clone(), bp=P.bp.clone(); if(!sf||!bp) return "no copy";
-  const y=yinRest(P.yin,x);
-  const o={block:PRE_BLOCK,yieldFn:()=>new Promise(r=>setTimeout(r,0))};
+  // in short pieces, the card read back without waiting on it: the page (a metronome started meanwhile, the player)
+  // was held up for up to a second and a half at a time
+  const br=()=>new Promise(r=>{ const c=new MessageChannel(); c.port1.onmessage=()=>r(); c.port2.postMessage(0); });   // not a timer: a page in the background has those slowed to one a second
+  const y=await yinRest(P.yin,x,br);
+  const o={block:PRE_BLOCK,async:true,breath:25,yieldFn:br};
   await sf.feed(x,x.length,true,Infinity,o); const G=sf.result();
   await bp.feed(x,x.length,true,Infinity); const B=bp.result();
   if(!G||!B||PRE!==P) return "unfinished";
-  const R=rfRest(P.rf,x,y,G), key=bpKey(x);
+  const R=await rfRest(P.rf,x,y,G,br), key=bpKey(x);
   YIN_LAST={key,...y}; SF_LAST={key,r:G}; BP_LAST={key,...B}; RF_LAST={key,...R}; MONO_LAST={buf,x};
   return true;
 };
 // the tracker's frames read so far, and the rest of the take's read now, as a fin feed would - the stream left as it was
-function yinRest(Y,x){
+async function yinRest(Y,x,br){
   const g=Y.get(), lim=Math.max(0,Math.floor((x.length-g.win)/HOP)+1), n0=Math.min(g.n,lim);
   const f0=new Float32Array(Math.max(lim,1)), ap=new Float32Array(f0.length), rms=new Float32Array(f0.length);
   f0.set(g.f0.subarray(0,n0)); ap.set(g.ap.subarray(0,n0)); rms.set(g.rms.subarray(0,n0));
   const pitch=new Pitch();
-  for(let n=n0;n<lim;n++){ const p=pitch.frame(x,n*HOP); f0[n]=p.f0; ap[n]=p.ap; rms[n]=p.rms; }
+  let yt=performance.now();
+  for(let n=n0;n<lim;n++){ const p=pitch.frame(x,n*HOP); f0[n]=p.f0; ap[n]=p.ap; rms[n]=p.rms;
+    if(br&&performance.now()-yt>25){ await br(); yt=performance.now(); } }
   return {f0,ap,rms,n:lim,win:g.win};
 }
 // the same for the spectrum check (rfStream's frame, on this thread), with the tracker's frames y and the model's G
-function rfRest(R0,x,y,G){
+async function rfRest(R0,x,y,G,br){
   const g=R0.get(), nfft=g.nfft, win=g.win, n0=Math.min(g.n,y.n), rf=new Float32Array(Math.max(y.n,1));
   rf.set(g.rf.subarray(0,n0));
   const fft=new FFT(nfft), re=new Float64Array(nfft), im=new Float64Array(nfft), mag=new Float64Array(nfft/2), hann=new Float64Array(nfft);
   for(let i=0;i<nfft;i++) hann[i]=0.5-0.5*Math.cos(2*Math.PI*i/nfft);
-  const Gn=G.hz.length;
+  const Gn=G.hz.length; let yt=performance.now();
   for(let n=n0;n<y.n;n++){
+    if(br&&performance.now()-yt>25){ await br(); yt=performance.now(); }
     const c=n*HOP+win/2, j=Math.round(c/SR*16000/256);
     let f=y.f0[n];
     if(f>0&&y.ap[n]<0.30){
