@@ -14513,8 +14513,9 @@ function lvFollow(on){
    few seconds behind the playing while the panel under it stays live. Each
    note's cents are the median of the tracker's frames on it (the middle 70%),
    else of the trained pitch model's. Not in double stops or with the
-   metronome, where the background analysis does not run. */
-const LVBG_SETTLE=0.5, LVBG_CTX=2;
+   metronome, where the background analysis does not run. A pass runs once
+   LVBG_MIN s more is ready. */
+const LVBG_SETTLE=0.3, LVBG_CTX=2, LVBG_MIN=0.2;
 /* The model is run on a window of one size only, LVBG_NR frames (about 6 s), the end padded with silence: each new
    size makes the graphics card build the model again, holding the page up for a second (it was every pass). That
    one size is built ahead, while the page is idle (lvBgWarm). */
@@ -14765,7 +14766,7 @@ function lvBgNotes(line,midi,voiced,t0,upTo,ft,ctx){
 }
 async function lvBgNM(midi,voiced,upTo,ft,c){
   const fps=22050/256, done=LVS.bgEnd||0;
-  if(upTo-(LV&&LV.paused? 0.1 : LVBG_SETTLE)-done<(LV&&LV.paused? 0.05 : 0.5)) return;
+  if(upTo-(LV&&LV.paused? 0.1 : LVBG_SETTLE)-done<(LV&&LV.paused? 0.05 : LVBG_MIN)) return;
   // from a little before what is written (for context) to as far as the analysis has gone
   const a=Math.max(0,done-LVBG_CTX), r0=Math.floor(a*fps), r1=Math.min(c.B.frames.length,Math.ceil((upTo+0.3)*fps), c.n, r0+LVBG_NR);
   if(r1-r0<40) return;
@@ -24915,7 +24916,7 @@ async function preLoop(P){
    view's time. Not while the take is in double stops (the lanes then show
    the pair, which this line does not). */
 let PRE_FIX=true;
-const PRE_FIX_WIN=6, PRE_FIX_SLIDE=0.4, BP_TAIL=true;
+const PRE_FIX_WIN=6, PRE_FIX_SLIDE=0.4, BP_TAIL=true, PRE_FIX_EDGE=0.15;   // the last PRE_FIX_EDGE s the models have read is not yet trusted
 function preFix(P){
   const L=P.L, Y=P.yin.get(), G=P.sf.sofar(), R=P.rf.get(), x=P.x;
   let B=P.bp.sofar();
@@ -24925,7 +24926,7 @@ function preFix(P){
       B={frames:B.frames.concat(T.frames.slice(k)),onsets:B.onsets.concat(T.onsets.slice(k)),contours:B.contours.concat(T.contours.slice(k))}; } }
   if(!G||!x||!R.n||$("dsOn").checked) return;
   const fps=22050/256, ft=k=>(k*HOP+WIN/2)/SR;
-  const upTo=Math.min(ft(R.n-1), G.n*0.016, B.frames.length/fps)-0.3;
+  const upTo=Math.min(ft(R.n-1), G.n*0.016, B.frames.length/fps)-PRE_FIX_EDGE;
   // paused: every bit more the analysis has done, and once at the pause itself, so the last notes are written
   const pz=!!(P.L&&P.L.paused), pzNew=pz&&P.fixPz!==P.L.paused;
   if(upTo<2||(!pzNew&&upTo-(P.fixAt||0)<(pz? 0.05 : PRE_FIX_STEP))) return;
