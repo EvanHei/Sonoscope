@@ -13756,7 +13756,7 @@ function lvStaffRedraw(){
   const svg=$("lvStaffSvg"); if(svg) svg.innerHTML="";
 }
 function lvStaffReset(){
-  LVS.el.clear(); LVS.html.clear(); LVS.memo.clear(); LVS.sig=""; LVS.follow=true; LVS.bg=[]; LVS.bgRev=0; LVS.bgEnd=0; LVS.del=(LV&&LV.importDel)? LV.importDel.slice() : []; LVS.fix=null; LVS.fixN=0; LVS.xNames=[]; LVS.kidx=null;
+  LVS.el.clear(); LVS.html.clear(); LVS.memo.clear(); LVS.sig=""; LVS.follow=true; LVS.bg=[]; LVS.bgRev=0; LVS.bgEnd=0; LVS.del=(LV&&LV.importDel)? LV.importDel.slice() : []; LVS.fix=null; LVS.fixN=0; LVS.xNames=[]; LVS.kidx=null; LVS.ana=null;
   lvSumPaint([]);
   const svg=$("lvStaffSvg"); if(svg) svg.innerHTML="";
   const b=$("lvFollow"); if(b) b.hidden=true;
@@ -13771,7 +13771,7 @@ function lvStaffDraw(N){
   /* In double stops, and with the metronome, the background analysis does not run: there the live view's own
      held notes and pairs are written instead, each once it is over (held LSC_MIN or more), never changed after;
      back in single notes the background analysis goes on from where they end. */
-  if(LV&&LV.lsc&&($("dsOn").checked||!(window.preInfo&&window.preInfo()))){
+  if(!LVA_USE&&LV&&LV.lsc&&($("dsOn").checked||!(window.preInfo&&window.preInfo()))){
     let added=0;
     for(const n of LV.lsc.done){
       if(n.t0<(LVS.bgEnd||0)-0.02||n.lvsTaken) continue;
@@ -13935,6 +13935,14 @@ function lvSumPaint(N){
 function lvNoteDel(g){
   const k=g&&g.dataset.lk; if(!k||k[0]!=="n") return;
   const n=lvDrawn().find(n=>"n"+n.key===k); if(!n) return;
+  if(lvAnaOn()){
+    LVS.del.push({t0:n.t0,t1:n.t1});
+    // struck from Analyze's notes as by hand (Undo there brings it back); mid-reading, from the copy kept, and the
+    // reading strikes it itself (S.liveDel is this list)
+    if(!PZA.run&&S.notes===LVS.ana.notes&&S.liveDel&&S.liveDel.list===LVS.del&&liveStrike(S.buf)){ undoPaint(); S.rk=Math.min(Math.max(S.rk,0),S.notes.length-1); try{ renderResults(); }catch(err){} }
+    else{ const j=LVS.ana.notes.indexOf(n.src); if(j>=0) LVS.ana.notes.splice(j,1); }
+    LVS.sig=""; lvStaffDraw(); return;
+  }
   const i=LVS.bg.indexOf(n); if(i>=0){ LVS.bg.splice(i,1); if(LVS.fix&&i<LVS.fixN) LVS.fixN--; }
   if(LVS.fix){ const j=LVS.fix.indexOf(n); if(j>=0) LVS.fix.splice(j,1); }
   // a note the match put right stands for the one found there: that goes too
@@ -14001,6 +14009,7 @@ async function pzaStart(L,buf){
   }catch(err){ if(isCancel(err)) BZ_STOP=false; else window.pzaErr=String(err&&err.stack||err); }
   finally{ ANA_QUIET=false; PZA.run=false; if(recRun){ PZA.endAt=performance.now(); PZA.took=PZA.endAt-tRun; } }
   if(tok!==PZA.tok||LV!==L||!(L.paused||ONE_REC)||!S.notes||!S.notes.length){ if(tok===PZA.tok){ PZA.gaveUp=true; lvSpinSet(); } return; }
+  lvAnaTake(L,buf);
   pzaReady();
 }
 // the analysis done: its pages may be opened (the tabs say so); the screen stays as it is
@@ -14376,14 +14385,25 @@ var ONE_REC=true;   // one Record screen: recording and paused alike
 /* The take read again (pzaStart): paused, always; recording, only for a page that shows the reading (Intonation,
    Rhythm) - on Playback the live staff is what is seen, and reading the whole take over and over beside it starved
    its own pass: 18 notes written in 20 s of a Bach suite instead of 82 (2026-11-28). */
-function pzaLiveRead(L){ return !!L&&(L.paused||ONE_REC&&!!PZA.side&&PZA.side!=="full"); }
+function pzaLiveRead(L){ return !!L&&(L.paused||ONE_REC&&(LVA_USE||!!PZA.side&&PZA.side!=="full")); }
 /* The live staff first. While the whole take is read (PZA.run) the live staff's own reader stops, and each read of a
    growing take is longer than the last: read every 4 s while recording, the staff stopped at a dozen notes. So,
    recording, a read starts only once the staff has caught up, and after a rest of twice as long as the last read. */
 function pzaLiveDue(L,buf){
   if(!L||L.paused) return true;
-  if(buf&&buf.duration-(LVS.bgEnd||0)>6) return false;
+  if(LVA_USE){ const q=lvQuiet(L);
+    if(q===Infinity) return false;                     // nothing played since the last reading
+    if(buf&&LVS.ana&&LVS.ana.L===L&&buf.duration<=LVS.ana.end+0.05) return false;   // nor any more recorded
+    if(q>=LVA_QUIET) return true; }                    // the player has stopped: read now
+  if(!LVA_USE&&buf&&buf.duration-(LVS.bgEnd||0)>6) return false;
   return performance.now()-(PZA.endAt||0)>2*(PZA.took||0);
+}
+// how long the player has been silent, s (0 while a note sounds); Infinity with nothing played since the last reading
+function lvQuiet(L){
+  const A=L&&L.hall; if(!A||!A.length) return 0;
+  const end=A[A.length-1].t, from=(LVS.ana&&LVS.ana.L===L? LVS.ana.end : 0)-0.1;
+  for(let i=A.length-1;i>=0&&A[i].t>from;i--) if(A[i].v) return end-A[i].t;
+  return Infinity;
 }
 /* Paused: the live staff's reader finishes the take's last notes before the whole take is read - those notes had
    stayed faint and scattered until recording or playing again (up to 5 s; the reader needs well under 1). */
@@ -14718,7 +14738,28 @@ function blipOut(N,G){
   return drop.size? N.filter((n,i)=>!drop.has(i)) : N;
 }
 var LPO={k:null,out:null};
+/* The staff writes only what Analyze finds: the take so far read whole, as a pause reads it (pzaStart), whenever the
+   player stops for LVA_QUIET s and every few seconds while they play (lvAnaDue). Nothing faint, nothing guessed ahead
+   of it: the staff runs behind the playing, and a stop to breathe writes it all, just as pressing pause would. */
+const LVA_USE=true, LVA_QUIET=0.6;
+function lvAnaOn(){ return LVA_USE&&!!LV&&!!LVS.ana&&LVS.ana.L===LV; }
+// the reading just done, kept for the staff (the notes themselves are Analyze's: copies are drawn, keyed by where they start)
+function lvAnaTake(L,buf){
+  if(!LVA_USE||LV!==L||!S.notes) return;
+  LVS.ana={L,notes:S.notes,end:buf.duration,xNames:(S.xNames||[]).slice(),k:"",out:[]};
+  LVS.bgEnd=buf.duration; LVS.bgRev++; LVS.sig="";
+  try{ lvStaffDraw(); }catch(err){}
+}
+function lvAnaNotes(){
+  const A=LVS.ana, N=A.notes, k=N.length+"|"+(N.length? N[0].t0+"|"+N[N.length-1].t1 : "");
+  if(A.k===k) return A.out;
+  A.k=k; LVS.bgRev++;
+  A.out=N.map(n=>Object.assign({},n,{second:n.second? {...n.second} : null,key:n.target+"@"+n.t0.toFixed(2)+(n.second? "+"+n.second.midi : ""),src:n,prov:false}));
+  return A.out;
+}
 function lvDrawn(){
+  if(lvAnaOn()){ LVS.xNames=LVS.ana.xNames; return lvAnaNotes(); }
+  if(LVA_USE&&LV) return [];
   const N=lvGlided(lvDrawn0()); if(N.length<2) return N;
   const k=N.length+"|"+(N[0].key||"")+"|"+(N[N.length-1].key||"")+"|"+LVS.bgRev+"|"+(LVS.fix? LVS.fixN : -1);
   if(LPO.k===k&&LPO.out) return LPO.out;
@@ -14730,7 +14771,7 @@ function lvDrawn(){
    last LVBG_SETTLE s unsettled), and a double stop's notes went down only once over. Each gives way to the settled
    notes as they come for its stretch. */
 function lvProv(){
-  if(!LV||!LV.lsc) return [];
+  if(LVA_USE||!LV||!LV.lsc) return [];
   const from=(LVS.bgEnd||0)-0.02, L=LV.lsc, sp=LV.speech, out=[];
   const add=n=>{
     if(n.t0<from||n.lvsTaken) return;
@@ -14749,6 +14790,7 @@ function lvDrawn0(){
 function lvBgNotes(line,midi,voiced,t0,upTo,ft,ctx){
   if(!LAY2||!ctx||!lay2On()) return;
   if(LVS.lv!==LV){ LVS.lv=LV; lvStaffReset(); }
+  if(LVA_USE) return;     // the staff is Analyze's now (lvAnaTake)
   lvBgWarm();
   if(LVBG_BUSY){ LVBG_AGAIN=[line,midi,voiced,t0,upTo,ft,ctx]; return; }   // kept, run when this one is done (a dropped one held its notes back a pass)
   LVBG_BUSY=true;
@@ -26323,6 +26365,8 @@ function stfPlay(svg,st){
 }
 { const d0=drawStaff; drawStaff=function(){ const svg=$("staffSvg"), st=stfGrab(svg); const r=d0.apply(this,arguments); try{ stfPlay(svg,st); }catch(err){} return r; }; }
 setInterval(()=>{ try{ if(LV&&!LV.paused&&lay2On()&&curView==="vMain"&&!(window.PZA&&PZA.final)&&!LVP_BUSY){ LVP_BUSY=true; Promise.resolve(lvPlayOpen()).finally(()=>{ LVP_BUSY=false; }); } }catch(err){} },4000);
+// the player stopping, while recording: the take so far read at once (lvAnaTake), as a pause would
+setInterval(()=>{ try{ if(LVA_USE&&LV&&!LV.paused&&lay2On()&&curView==="vMain"&&!(window.PZA&&(PZA.final||PZA.run))&&!LVP_BUSY){ const q=lvQuiet(LV); if(q>=LVA_QUIET&&q<Infinity){ LVP_BUSY=true; Promise.resolve(lvPlayOpen()).finally(()=>{ LVP_BUSY=false; }); } } }catch(err){} },250);
 // while recording the scrub bar is as long as the take so far, 30 times a second: the playhead, which stays put in the take,
 // and the pauses' dashed lines slide left as it grows, and the end time counts up. Only the bar itself is drawn (the
 // rest of pbPaint would draw the playback's ruler over the live one)
