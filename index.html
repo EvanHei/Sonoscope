@@ -6047,13 +6047,16 @@ function dsPure(n,any){
    line of fifths (as the staff spells it in that key) lies n x 1.955 cents from the piano's - the leading tone and a
    major third high (+9.8, +7.8), a minor third and sixth low (-5.9, -7.8), in a minor key its raised sixth and
    seventh high (+5.9, +9.8). The keynote is the piano's. Each note is read against that, in the key the staff shows
-   for it; a pair keeps its own pure interval (dsPure), on the piano's readings. */
+   for it; a pair keeps its own pure interval (dsPure), on the piano's readings. The open strings are left as the
+   piano's in every key (keyOff). */
 const PYTH_5=1200*Math.log2(1.5)-700, KT_STORE="ma.keytune";
 let KEY_TUNE="key";
 try{ if(localStorage.getItem(KT_STORE)==="equal") KEY_TUNE="equal"; }catch(err){}
 function fifthPos(pc,K){ const ctr=K.k+(K.minor?2.5:1.5), f0=(pc*7)%12; let f=f0; for(const c of [f0-12,f0+12]) if(Math.abs(c-ctr)<Math.abs(f-ctr)) f=c; return f; }
 function keyOff(midi,K){
   if(KEY_TUNE!=="key"||!K||!isFinite(midi)) return 0;
+  // an open string is where it was tuned, whatever the key: read against the piano (the lanes' line for it too)
+  if(INSTR.open.includes(Math.round(midi))) return 0;
   const pc=((Math.round(midi)%12)+12)%12;
   return PYTH_5*(fifthPos(pc,K)-fifthPos(K.pc,K));
 }
@@ -8725,7 +8728,7 @@ S.arefLive=()=>clamp(parseFloat($("aref").value)||440,330,500);
    through on a shift never do. A single note that grows into a pair it is
    part of becomes that pair. The newest note is lit and updates as it goes.
    ===================================================================== */
-const LSC_MIN=0.15, LSC_GAP=0.1, LSC_KEEP=60, LSC_LED=2, LSC_EVERY=50;   // LSC_EVERY: ms between looks at the staff (liveLoop)
+const LSC_BACK=true, LSC_MIN=0.08, LSC_GAP=0.1, LSC_KEEP=60, LSC_LED=2, LSC_EVERY=50;   // LSC_EVERY: ms between looks at the staff (liveLoop)
 const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 function lscTrack(t,voiced,midi){
   const L=LV.lsc;
@@ -8736,6 +8739,10 @@ function lscTrack(t,voiced,midi){
   }else if(voiced&&LV.note!==null&&Math.abs(midi-LV.note)<0.72){
     m=LV.note; key=String(m); c=(midi-m)*100;
   }
+  // The frames just before, for where a new note really began: the tracker takes three frames to be sure of a new
+  // note, and those frames were already on it. Fast notes (about 0.16 s in a quick scale) lost so much of their start
+  // that they fell under LSC_MIN and were never shown faint (2026-12-02: 11% of a fast take's notes shown, now 79%).
+  const rec=L.rec||(L.rec=[]); rec.push({t,m:voiced? midi : NaN}); if(rec.length>8) rec.shift();
   const cur=L.cur;
   if(key===null){
     if(cur&&(L.gap+=1/LV_HZ)>LSC_GAP) lscEnd();
@@ -8748,7 +8755,9 @@ function lscTrack(t,voiced,midi){
       cur.key=key; cur.target=m; cur.second={midi:m2,cents:NaN}; cur.cs=[]; cur.cs2=[];
     }else lscEnd();
   }
-  if(!L.cur) L.cur={key,target:m,second: m2!==null? {midi:m2,cents:NaN} : null,t0:t,t1:t,cs:[],cs2:[]};
+  if(!L.cur){ let t0=t;
+    if(LSC_BACK&&m2===null) for(let i=rec.length-2;i>=0&&isFinite(rec[i].m)&&Math.abs(rec[i].m-m)<0.72;i--) t0=rec[i].t;
+    L.cur={key,target:m,second: m2!==null? {midi:m2,cents:NaN} : null,t0,t1:t,cs:[],cs2:[]}; }
   const n=L.cur;
   n.t1=t;
   if(isFinite(c)) n.cs.push(c);
@@ -14505,7 +14514,7 @@ function lvFollow(on){
    note's cents are the median of the tracker's frames on it (the middle 70%),
    else of the trained pitch model's. Not in double stops or with the
    metronome, where the background analysis does not run. */
-const LVBG_SETTLE=1.0, LVBG_CTX=2;
+const LVBG_SETTLE=0.5, LVBG_CTX=2;
 /* The model is run on a window of one size only, LVBG_NR frames (about 6 s), the end padded with silence: each new
    size makes the graphics card build the model again, holding the page up for a second (it was every pass). That
    one size is built ahead, while the page is idle (lvBgWarm). */
@@ -24534,7 +24543,7 @@ window.bpEvaluate=bpEvaluate;
    its last window. bpNotes runs this over the whole take at once. */
 function bpStream(model){
   const tf=window.tf, SR=22050, HOP=256, G=SR*2-HOP, OV=30, W=OV/2, PAD=OV*HOP/2, J=G-OV*HOP;
-  const buf=new Float32Array(G), frames=[], onsets=[], contours=[];
+  const buf=new Float32Array(G), tb=new Float32Array(G), frames=[], onsets=[], contours=[];
   let s=0, h=0, out=null;
   return {
     async feed(x,safe,fin,until){
@@ -24558,6 +24567,23 @@ function bpStream(model){
     },
     result(){ return out; },
     sofar(){ return {frames,onsets,contours}; },
+    /* The newest sound read ahead of the stream's own 1.7 s steps, for the Record staff: one window ending where the sound
+       read so far ends, on the stream's frame grid; its frames past those done (from h0 on) stand in for them until
+       the stream reaches them. The stream itself, and what Analyze takes from it, is unchanged. */
+    async tail(x,safe){
+      if(out) return null;
+      const g=await model.model;
+      const d=Math.floor((safe-(G-PAD)-s)/HOP), s2=s+d*HOP;
+      if(s2<0||s2+G-PAD>safe) return null;
+      for(let i=0;i<G;i++){ const k=s2+i-PAD; tb[i]= k>=0&&k<x.length? x[k] : 0; }
+      const [O,S,A]=tf.tidy(()=>{
+        const o=g.execute(tf.tensor3d(tb,[1,G,1]),["Identity_1","Identity_2","Identity"]);
+        return o.map(t=>{ const e=t.slice([0,W,0],[-1,t.shape[1]-2*W,-1]); return e.reshape([e.shape[0]*e.shape[1],e.shape[2]]); });
+      });
+      const r={h0:h+d,frames:await O.array(),onsets:await S.array(),contours:await A.array()};
+      tf.dispose([O,S,A]);
+      return r;
+    },
     // a copy of what is done so far, to be finished on its own (see sfStream's)
     clone(){ if(out) return null; const c=bpStream(model); c._load(s,h,frames,onsets,contours); return c; },
     _load(a,b,c,d,e){ s=a; h=b; for(let i=0;i<c.length;i++){ frames.push(c[i]); onsets.push(d[i]); contours.push(e[i]); } }
@@ -24628,12 +24654,17 @@ window.sfAnalyze=async(x,yieldFn)=>{
    same steps over the same samples. A take with the metronome is left to
    Analyze, which takes the clicks out of the sound first. */
 let PRE=null, PRE_USE=true, PRE_WARM=false;   // PRE_WARM: the models' programs built (bpWarm)
-const PRE_EVERY=4, PRE_EVERY_LIVE=1.5, PRE_MARGIN=0.25, PRE_BLOCK=128;   // PRE_BLOCK: the trained model's frames at a time (sfStream)
+window.__PRE=()=>PRE;   // for the tests (bench/livelat.js)
+/* How soon a note played reaches the Record staff (2026-12-02, bench/livelat.js, a fast take and a Bach suite): read
+   every PRE_EVERY_LIVE s, the trained model in blocks of PRE_BLOCK frames (0.5 s), Basic Pitch read ahead (tail), more
+   of each moment given to the models (PRE_SLICE_REC), the staff's notes settled LVBG_SETTLE after their end - 5.1-5.2 s
+   from a note's start to its being written, now 2.9-3.0 s; as right as before, and Analyze's reading unchanged. */
+const PRE_EVERY=4, PRE_EVERY_LIVE=0.5, PRE_MARGIN=0.25, PRE_BLOCK=32, PRE_FIX_STEP=0.2;   // PRE_BLOCK: the trained model's frames at a time (sfStream)
 /* While a take records the page is seldom idle - the trace and the staff are drawn every frame - and waiting for an
    idle moment (up to 400 ms) left the analysis about 2 ms of work a second; it fell further and further behind the
    playing and the staff stopped being written until a pause. So while recording it waits at most PRE_IDLE_REC ms
    and, given no idle time, takes PRE_SLICE_REC ms anyway: enough to keep up, a small part of each second. */
-const PRE_IDLE_REC=50, PRE_SLICE_REC=5;
+const PRE_IDLE_REC=8, PRE_SLICE_REC=20;
 const preIdle=(ms=400)=>new Promise(r=>(window.requestIdleCallback||(f=>setTimeout(()=>f({timeRemaining:()=>8}),16)))(r,{timeout:ms}));
 const preSleep=ms=>new Promise(r=>setTimeout(r,ms));
 window.preStart=L=>{
@@ -24835,6 +24866,7 @@ async function preWork(P,until,o){
   if(!PRE_WARM&&!window.VC_PHONE&&P.L.mr.state==="recording"&&o.async) return false;
   if(!await P.sf.feed(x,P.safe,P.fin,until,o)) return true;
   if(!await P.bp.feed(x,P.safe,P.fin,until)) return true;
+  if(BP_TAIL&&!P.fin&&P.bpTailAt!==P.safe&&P.L.mr.state==="recording"){ P.bpTailAt=P.safe; try{ P.bpTail=await P.bp.tail(x,P.safe); }catch(err){ P.bpTail=null; } }
   const G=P.sf.sofar(); if(G&&!P.rf.feed(x,P.safe,P.fin,until,P.yin,G)) return true;
   if(P.fin&&!P.done){
     const key=bpKey(x);
@@ -24883,15 +24915,20 @@ async function preLoop(P){
    view's time. Not while the take is in double stops (the lanes then show
    the pair, which this line does not). */
 let PRE_FIX=true;
-const PRE_FIX_WIN=12, PRE_FIX_SLIDE=0.4;
+const PRE_FIX_WIN=6, PRE_FIX_SLIDE=0.4, BP_TAIL=true;
 function preFix(P){
-  const L=P.L, Y=P.yin.get(), G=P.sf.sofar(), R=P.rf.get(), B=P.bp.sofar(), x=P.x;
+  const L=P.L, Y=P.yin.get(), G=P.sf.sofar(), R=P.rf.get(), x=P.x;
+  let B=P.bp.sofar();
+  // Basic Pitch's read-ahead window: its frames past the stream's
+  { const T=P.bpTail, n0=B.frames.length;
+    if(BP_TAIL&&T&&T.h0<=n0&&T.h0+T.frames.length>n0){ const k=n0-T.h0;
+      B={frames:B.frames.concat(T.frames.slice(k)),onsets:B.onsets.concat(T.onsets.slice(k)),contours:B.contours.concat(T.contours.slice(k))}; } }
   if(!G||!x||!R.n||$("dsOn").checked) return;
   const fps=22050/256, ft=k=>(k*HOP+WIN/2)/SR;
   const upTo=Math.min(ft(R.n-1), G.n*0.016, B.frames.length/fps)-0.3;
   // paused: every bit more the analysis has done, and once at the pause itself, so the last notes are written
   const pz=!!(P.L&&P.L.paused), pzNew=pz&&P.fixPz!==P.L.paused;
-  if(upTo<2||(!pzNew&&upTo-(P.fixAt||0)<(pz? 0.05 : 0.4))) return;
+  if(upTo<2||(!pzNew&&upTo-(P.fixAt||0)<(pz? 0.05 : PRE_FIX_STEP))) return;
   P.fixAt=upTo; if(pz) P.fixPz=P.L.paused;
   // the tracker's frames as analyze reads them, from what was done in the background
   const n=R.n, f0=Y.f0, ap=Y.ap, rms=Y.rms;
