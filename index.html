@@ -3302,23 +3302,39 @@ function nmFeats(B,midi,voiced,nF){
    back to zero after each layer - just what the layers' own padding at an end does, so the readings are the same to
    the bit. WebGL builds its programs anew for each new size, which held the page up 0.8-1 s: and the last block of
    every take, a new length each pause, was a new size. */
-async function nmRun(tf,X,nR){
-  const N=nmTensors(tf), LP=new Float32Array(nR*89), OP=new Float32Array(nR*88), T=NM_BLOCK+2*NM_EDGE;
+// the network over one block: x [1,T,88,4], m [1,T,1,1] (1 where the take is) - in a tidy
+function nmNet(tf,N,x,m){
   const cv=(l,x,d)=>tf.conv2d(x,l.f,1,"same","NHWC",d||1).add(l.b);
+  let h=cv(N.c1,x).relu().mul(m);
+  h=cv(N.c2,h).relu().add(h).mul(m); h=cv(N.c3,h,[3,1]).relu().add(h).mul(m); h=cv(N.c4,h,[9,1]).relu().add(h).mul(m); h=cv(N.c5,h).relu().add(h).mul(m);
+  const o=cv(N.hd,h).squeeze([0]);                                  // [T,88,2]
+  const note=o.slice([0,0,0],[-1,-1,1]).squeeze([2]), on=o.slice([0,0,1],[-1,-1,1]).squeeze([2]);
+  const sil=h.max(2).squeeze([0]).matMul(N.sw).add(N.sb);           // [T,1]
+  return [tf.logSoftmax(tf.concat([note,sil],1)), tf.sigmoid(on)];
+}
+/* A whole take's blocks kept, by what went into each (NM_KEEP): read again at the next pause, only the blocks whose
+   inputs changed are run - the take's new end, and any where its new loudness moved a frame's voicing - the rest are
+   the same numbers from the same inputs. A 60 s take had run all seven blocks at every pause (1 s). The live staff's
+   windows (LVBG_NR) are not kept: they move on with every reading. */
+const NM_KEEP=new Map(), NM_KEEP_MAX=64;
+function nmKey(Xp,o0,n,e){
+  const u=new Uint32Array(Xp.buffer,Xp.byteOffset,Xp.length); let h1=2166136261, h2=5381;
+  for(let i=0;i<u.length;i++){ const v=u[i]; h1=Math.imul(h1^v,16777619); h2=(Math.imul(h2,33)+v)|0; }
+  return (h1>>>0).toString(36)+"."+(h2>>>0).toString(36)+"."+o0+"."+n+"."+e;
+}
+async function nmRun(tf,X,nR){
+  const N=nmTensors(tf), LP=new Float32Array(nR*89), OP=new Float32Array(nR*88), T=NM_BLOCK+2*NM_EDGE, keep=nR!==LVBG_NR;
   const Xp=new Float32Array(T*352), M=new Float32Array(T);
   for(let s=0;s<nR;s+=NM_BLOCK){
     const a=Math.max(0,s-NM_EDGE), b=Math.min(nR,s+NM_BLOCK+NM_EDGE), e=Math.min(nR,s+NM_BLOCK), o0=a-(s-NM_EDGE);
     Xp.fill(0); Xp.set(X.subarray(a*352,b*352),o0*352); M.fill(0); M.fill(1,o0,o0+b-a);
-    const [lp,op]=tf.tidy(()=>{
-      const x=tf.tensor4d(Xp,[1,T,88,4]), m=tf.tensor4d(M,[1,T,1,1]);
-      let h=cv(N.c1,x).relu().mul(m);
-      h=cv(N.c2,h).relu().add(h).mul(m); h=cv(N.c3,h,[3,1]).relu().add(h).mul(m); h=cv(N.c4,h,[9,1]).relu().add(h).mul(m); h=cv(N.c5,h).relu().add(h).mul(m);
-      const o=cv(N.hd,h).squeeze([0]);                                  // [T,88,2]
-      const note=o.slice([0,0,0],[-1,-1,1]).squeeze([2]), on=o.slice([0,0,1],[-1,-1,1]).squeeze([2]);
-      const sil=h.max(2).squeeze([0]).matMul(N.sw).add(N.sb);           // [T,1]
-      return [tf.logSoftmax(tf.concat([note,sil],1)), tf.sigmoid(on)]; });
+    const key= keep? nmKey(Xp,o0,b-a,e-s) : null, had= key&&NM_KEEP.get(key);
+    if(had){ LP.set(had.lp,s*89); OP.set(had.op,s*88); NM_KEEP.delete(key); NM_KEEP.set(key,had); continue; }
+    const [lp,op]=tf.tidy(()=>nmNet(tf,N,tf.tensor4d(Xp,[1,T,88,4]),tf.tensor4d(M,[1,T,1,1])));
     const ld=await lp.data(), od=await op.data(); lp.dispose(); op.dispose();   // not dataSync: that held the page up ~90 ms a run
-    LP.set(ld.subarray(NM_EDGE*89,(NM_EDGE+e-s)*89),s*89); OP.set(od.subarray(NM_EDGE*88,(NM_EDGE+e-s)*88),s*88);
+    const l=ld.slice(NM_EDGE*89,(NM_EDGE+e-s)*89), o=od.slice(NM_EDGE*88,(NM_EDGE+e-s)*88);
+    LP.set(l,s*89); OP.set(o,s*88);
+    if(key){ NM_KEEP.set(key,{lp:l,op:o}); while(NM_KEEP.size>NM_KEEP_MAX) NM_KEEP.delete(NM_KEEP.keys().next().value); }
     await tick();
   }
   return {LP,OP};
@@ -6648,12 +6664,94 @@ $("mtVol").addEventListener("input",()=>{
    counted bar is the same click a fifth higher and a little louder.
    `kind`: 2 the bar's first beat, 1 a beat, 0 a sub-beat. */
 function mtClick(t,kind,bi,grid){
-  const c=ac(), out=mtBus();
-  MTA_OWN=true; let nodes; try{ nodes=mtVoice(c,out,t,kind); }finally{ MTA_OWN=false; }
-  const g=mtGain();
-  MT.q.push({t,nodes,main:kind>0,bi,k:kind,g,...(grid? {gb:MT.beat,gi:MT.idx} : null)});
+  const c=ac(), out=mtBus(), W=c.mtw;
+  let nodes;
+  if(W){ W.port.postMessage({add:[{t,k:kind}]}); nodes=[mtwHandle(W,t)]; }
+  else{ MTA_OWN=true; try{ nodes=mtVoice(c,out,t,kind); }finally{ MTA_OWN=false; } }
+  const g=mtGain(), w= W? 1 : 0;
+  MT.q.push({t,nodes,main:kind>0,bi,k:kind,g,w,...(grid? {gb:MT.beat,gi:MT.idx} : null)});
   // a take being recorded keeps a note of every click, to take them out again
-  if(LV&&!LV.paused&&LV.mr) LV.clicks.push({t,k:kind,g});
+  if(LV&&!LV.paused&&LV.mr) LV.clicks.push({t,k:kind,g,w});
+}
+/* The clicks made on the audio's own thread (MT_WK), the page saying only when: each had been nodes of its own, made
+   by the page up to MT_AHEAD ahead, and a page held up longer than that (a take being read, the browser busy) ran the
+   beats out. The worklet is given the grid too - the next click, the tempo, the bar - and when the page has not queued
+   a click 0.2 s before it is due it makes it itself and says so once it sounds (mtwSounded): the beat goes on through
+   any hold-up, every click it made known to the page (a take's list, to take them out) when the page is back. The
+   page's own clicks stay the page's to take back (mtFlush); the worklet's not yet sounding go when the page's grid
+   says otherwise (stopped, retimed, Auto Pause's quiet). The same sound as mtVoice, worked out per sample. */
+const MT_WK=`const MW_P=[[1250,1,0.055],[2500,0.32,0.03]], MW_LN=Math.log(1/1.012);
+function mwVoice(k){ const m= k===2? 1.5 : k===1? 1 : 0.75, lv= k===2? 1.15 : k===1? 1 : 0.5, dl= k>0? 1 : 0.8;
+  return MW_P.map(([f0,a0,d0])=>{ const f=f0*m, a=a0*lv, T2=d0*dl*2.2; return {f,a,T2,end:T2+0.02,r:Math.log(0.0005/a)/(T2-0.0015)}; }); }
+function mwAt(P,x){ let s=0;
+  for(const p of P){ if(x>=p.end) continue;
+    const g= x<0.0015? p.a*x/0.0015 : x<p.T2? p.a*Math.exp(p.r*(x-0.0015)) : 0.0005;
+    const A=p.f*1.012, ph= x<0.02? A*0.02/MW_LN*(Math.exp(MW_LN*x/0.02)-1) : A*0.02/MW_LN*(1/1.012-1)+p.f*(x-0.02);
+    s+=g*Math.sin(2*Math.PI*ph); }
+  return s; }
+class MtClick extends AudioWorkletProcessor{
+  constructor(o){ super(); this.q=[]; this.g=null; const a=o&&o.processorOptions&&o.processorOptions.add; if(a) this.add(a);
+    this.port.onmessage=e=>{ const m=e.data;
+      if(m.add) this.add(m.add);
+      if(m.del) for(const t of m.del) this.q=this.q.filter(c=>Math.abs(c.t-t)>1e-6);
+      if(m.grid!==undefined){ this.g=m.grid; const ct=currentFrame/sampleRate, cut=this.g&&this.g.cont? ct+0.04 : ct;
+        this.q=this.q.filter(c=>!c.own||c.t<cut); } }; }
+  add(a){ for(const c of a){ const o=this.q.find(x=>Math.abs(x.t-c.t)<1e-6); if(o){ o.own=false; continue; } this.q.push({t:c.t,k:c.k,P:mwVoice(c.k)}); } }
+  process(ins,outs){
+    const o=outs[0]&&outs[0][0]; if(!o) return true;
+    const sr=sampleRate, f0=currentFrame, ct=f0/sr, n=o.length, G=this.g;
+    if(G&&G.cont&&G.spb>0) for(let s=0;s<64;s++){ const t=G.beat+G.idx*G.spb/G.n; if(t>=ct+0.2) break;
+      if(t>=ct-0.01&&!this.q.some(c=>Math.abs(c.t-t)<1e-6)){ const k= G.idx>0? 0 : G.bar>1&&((G.bi%G.bar)+G.bar)%G.bar===0? 2 : 1; this.q.push({t,k,P:mwVoice(k),own:true,bi:G.bi}); }
+      if(++G.idx>=G.n){ G.idx=0; G.beat+=G.spb; G.bi++; } }
+    if(!this.q.length) return true;
+    const keep=[];
+    for(const c of this.q){ const x0=f0/sr-c.t, end=Math.max(c.P[0].end,c.P[1].end);
+      if(x0>=end) continue; keep.push(c);
+      if(x0+n/sr<0) continue;
+      if(c.own&&!c.told){ c.told=true; this.port.postMessage({sounded:{t:c.t,k:c.k,bi:c.bi}}); }
+      for(let i=0;i<n;i++){ const x=(f0+i)/sr-c.t; if(x>=0&&x<end) o[i]+=mwAt(c.P,x); } }
+    this.q=keep;
+    return true; } }
+registerProcessor("mt-click",MtClick);`;
+// on the take's list and the queue: what the worklet made itself, sounded while the page was held up
+function mtwSounded(c,m){
+  if(!MT.on||c!==audioCtx) return;
+  if(MT.q.some(q=>Math.abs(q.t-m.t)<1e-6)) return;
+  const g=mtGain();
+  MT.q.push({t:m.t,nodes:[mtwHandle(c.mtw,m.t)],main:m.k>0,bi:m.bi,k:m.k,g,w:1});
+  if(LV&&!LV.paused&&LV.mr&&!LV.clicks.some(k=>Math.abs(k.t-m.t)<1e-6)) LV.clicks.push({t:m.t,k:m.k,g,w:1});
+}
+// stands for a click's nodes: taken back (mtFlush's stop, the count-in's disconnect) by its time
+function mtwHandle(W,t){ let gone=false; const del=()=>{ if(gone) return; gone=true; try{ W.port.postMessage({del:[t]}); }catch(err){} }; return {stop:del,disconnect:del}; }
+function mtwLoad(c){
+  if(c.mtwMod) return c.mtwMod;
+  return c.mtwMod=(async()=>{
+    try{ await c.audioWorklet.addModule("data:text/javascript,"+encodeURIComponent(MT_WK)); }
+    catch(err){ await c.audioWorklet.addModule(URL.createObjectURL(new Blob([MT_WK],{type:"text/javascript"}))); }
+    return true; })().catch(()=>false);
+}
+async function mtwStart(c){
+  if(c.mtw||c.mtwFail||!window.AudioWorkletNode||!c.audioWorklet) return;
+  if(!await mtwLoad(c)){ c.mtwFail=true; return; }
+  if(c.mtw) return;
+  try{ const W=new AudioWorkletNode(c,"mt-click",{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
+    W.connect(mtBus()); W.port.onmessage=e=>{ if(e.data.sounded) mtwSounded(c,e.data.sounded); }; c.mtw=W; }
+  catch(err){ c.mtwFail=true; }
+}
+// the grid as the page has it after a pump, for the worklet to go on from if the page is held up
+function mtwGrid(quiet){
+  const W=audioCtx&&audioCtx.mtw; if(!W) return;
+  W.port.postMessage({grid: MT.on&&!quiet? {beat:MT.beat,idx:MT.idx,bi:MT.bi,spb:60/mtBpm(),n:MT.sub,bar:MT.bar,cont:true} : {cont:false}});
+}
+/* Clicks made over again away from the speaker (to find them in a take, to take them out): each as it was made - by the
+   worklet (w), or as nodes - so the copy is the click itself. */
+async function mtRender(c,out,list){
+  const ws=list.filter(x=>x.w), ns=list.filter(x=>!x.w);
+  for(const x of ns) mtVoice(c,out,x.t,x.k);
+  if(ws.length){
+    if(!await mtwLoad(c)){ for(const x of ws) mtVoice(c,out,x.t,x.k); return; }
+    new AudioWorkletNode(c,"mt-click",{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{add:ws.map(x=>({t:x.t,k:x.k}))}}).connect(out);
+  }
 }
 function mtVoice(c,out,t,kind){
   const nodes=[], main=kind>0;
@@ -6695,6 +6793,8 @@ function mtFlush(from){
 }
 function mtPump(){
   const now=ac().currentTime, spb=60/mtBpm(), n=MT.sub, quiet=mtaQuiet(now), ahead= LV&&!LV.paused? MT_AHEAD : MT_AHEAD_IDLE;
+  // what sounded over two seconds ago let go: the queue had kept every click, nodes and all, gone through every frame
+  if(MT.q.length>64&&MT.q[0].t<now-2) MT.q=MT.q.filter(q=>q.t>=now-2);
   for(;;){
     const t=MT.beat+MT.idx*spb/n;
     // after a stall: on from the next click on the grid, the beat where it would have been - not a new beat from now
@@ -6708,6 +6808,7 @@ function mtPump(){
     if(!quiet) mtClick(t, MT.idx>0? 0 : MT.bar>1&&mtInBar(MT.bi)===0? 2 : 1, MT.bi, true);
     if(++MT.idx>=n){ MT.idx=0; MT.beat+=spb; MT.bi++; }
   }
+  mtwGrid(quiet);
 }
 /* Auto Pause: the clicks only while something is being played. The mic is heard from 60 to 4000 Hz - the whole of a
    cello's or violin's top notes too - and for a moment after each click (MTA_CW, plus the speaker's delay) without
@@ -6832,6 +6933,7 @@ try{ if(localStorage.getItem(MT_AUTO_KEY)==="1") mtAutoSet(true); }catch(err){}
 async function mtStart(){
   const c=ac();
   if(c.state==="suspended") await c.resume();
+  await mtwStart(c);
   MT.on=true;
   MT.beat=c.currentTime+0.06; MT.idx=0; MT.bi=0; MT.barNew=false;
   if(MTA.on){ MTA.open=false; MTA.hit=0; mtaWire(); }
@@ -6845,7 +6947,7 @@ function mtStop(){
   MT.on=false;
   clearInterval(MT.timer); MT.timer=null;
   cancelAnimationFrame(MT.raf); MT.raf=0;
-  mtFlush(ac().currentTime);
+  mtFlush(ac().currentTime); mtwGrid(true);
   mtLight(-1);
   if(MTA.on){ mtaUnwire(); MTA.open=false; }
   mtPaint();
@@ -7458,7 +7560,7 @@ function resumeLive(){
   LV.acPause.push([LV.acP,ac().currentTime]);
   LV.paused=0;
   // clicks queued while paused that sound now the take goes on: on its list, to be taken out again (as at its start)
-  { const c=ac().currentTime; for(const q of MT.q) if(q.t>=c&&q.k!=null&&!LV.clicks.some(k=>k.t===q.t)) LV.clicks.push({t:q.t,k:q.k,g:q.g}); }
+  { const c=ac().currentTime; for(const q of MT.q) if(q.t>=c&&q.k!=null&&!LV.clicks.some(k=>k.t===q.t)) LV.clicks.push({t:q.t,k:q.k,g:q.g,w:q.w}); }
   try{ if(LV.mr&&LV.mr.state==="paused") LV.mr.resume(); }catch(err){}
   sfFeed(true);
   setPaused(false);
@@ -8262,15 +8364,14 @@ const CKL_DMAX=0.5;          // s: the longest delay looked for
 const CKL_SIG=0.03;          // a click under this share of the playing's power is left alone
 function ckLiveStart(ctx){
   // clicks already queued when the take began are in it too
-  LV.clicks=MT.q.filter(q=>q.t>=ctx.currentTime-0.25&&q.k!=null).map(q=>({t:q.t,k:q.k,g:q.g}));
+  LV.clicks=MT.q.filter(q=>q.t>=ctx.currentTime-0.25&&q.k!=null).map(q=>({t:q.t,k:q.k,g:q.g,w:q.w}));
   LV.ckD=NaN; LV.ckDs=[]; LV.ckAs=[]; LV.ckH0=0; LV.ckRms=0; LV.ckE=[]; LV.ckTry=0;
   const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext, sr=ctx.sampleRate, L=Math.round(0.02*sr);
   // each kind's start, made once, to find the clicks by
   Promise.all([0,1,2].map(kind=>{
     const c=new OC(1,L+2,sr), lp=c.createBiquadFilter();
     lp.type="lowpass"; lp.frequency.value=MT_LP; lp.Q.value=0.5; lp.connect(c.destination);
-    mtVoice(c,lp,1/sr,kind);
-    return c.startRendering().then(r=>r.getChannelData(0).slice(1));
+    return mtRender(c,lp,[{t:1/sr,k:kind,w:ctx.mtw? 1 : 0}]).then(()=>c.startRendering()).then(r=>r.getChannelData(0).slice(1));
   })).then(T=>{ if(LV) LV.ckT=T; }).catch(()=>{});
 }
 function ckLive(b){
@@ -9007,15 +9108,39 @@ async function clickShapes(fs,list){
   const c=new OC(1,slot*list.length+CK_Q,fs), lp=c.createBiquadFilter();
   lp.type="lowpass"; lp.frequency.value=MT_LP; lp.Q.value=0.5; lp.connect(c.destination);
   const at=list.map((k,j)=>{ const q=((k.t*fs)%CK_Q+CK_Q)%CK_Q; return slot*j+CK_Q+q; });
-  list.forEach((k,j)=>mtVoice(c,lp,at[j]/fs,k.k));
+  await mtRender(c,lp,list.map((k,j)=>({t:at[j]/fs,k:k.k,w:k.w})));
   const out=(await c.startRendering()).getChannelData(0);
   return at.map(p=>out.slice(Math.floor(p)-1,Math.floor(p)-1+L));
 }
 async function clickClean(buf,C){
   const fs=buf.sampleRate, SH=await clickShapes(fs,C.list);
   let info=null;
-  for(let ch=0;ch<buf.numberOfChannels;ch++){ const r=clickCleanCh(buf.getChannelData(ch),fs,C,SH); if(!ch) info=r; }
+  for(let ch=0;ch<buf.numberOfChannels;ch++){
+    const y=buf.getChannelData(ch); let r=null;
+    const m= ckWorker()? await ckOff(y,fs,C,SH) : null;
+    if(m&&!m.err){ y.set(m.y); r=m.r; } else r=clickCleanCh(y,fs,C,SH);
+    if(!ch) info=r; }
   return info;
+}
+/* The clicks taken out in a worker of its own: the sums over a 25 s take (4.4 s of them) had held the page up in one
+   piece - the metronome's beats, the player, every press waited. The same functions over the same numbers, so the
+   same sound; where no worker can be made, here as before. */
+let CK_W=null, CK_WOK=true, CK_WN=0; const CK_WQ=new Map();
+function ckWorker(){
+  if(CK_W||!CK_WOK) return CK_W;
+  try{
+    const K=Object.entries({CK_TPL,CK_ROOM,CK_SEARCH,CK_Q,CK_CUT,CK_WIN,CK_CUTMAX,CK_EST,CK_TAIL,CK_WHZ}).map(([k,v])=>`const ${k}=${JSON.stringify(v)};`);
+    const src=[...K, FFT.toString(), "const clamp="+clamp.toString()+";", median.toString(), toeplitzSolve.toString(), ckLine.toString(), clickFill.toString(), clickCleanCh.toString(),
+      "onmessage=e=>{ const {id,y,fs,C,SH}=e.data; let r=null, err=null; try{ r=clickCleanCh(y,fs,C,SH); }catch(x){ err=String(x&&x.stack||x); } postMessage({id,y,r,err},[y.buffer]); };"].join(String.fromCharCode(10));
+    CK_W=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+    CK_W.onmessage=e=>{ const q=CK_WQ.get(e.data.id); CK_WQ.delete(e.data.id); if(q) q(e.data); };
+    CK_W.onerror=()=>{ CK_WOK=false; CK_W=null; for(const q of CK_WQ.values()) q({err:"worker"}); CK_WQ.clear(); };
+  }catch(err){ CK_WOK=false; CK_W=null; }
+  return CK_W;
+}
+function ckOff(y,fs,C,SH){
+  const id=++CK_WN, a=y.slice();
+  return new Promise(res=>{ CK_WQ.set(id,res); try{ CK_W.postMessage({id,y:a,fs,C:{t0:C.t0,pause:C.pause,list:C.list},SH},[a.buffer]); }catch(err){ CK_WQ.delete(id); res({err:String(err)}); } });
 }
 function clickCleanCh(y,fs,C,SH){
   const n=y.length, Lt=SH[0].length, L=Math.ceil(CK_ROOM*fs), ms=Math.round(fs/1000);
@@ -10926,6 +11051,9 @@ function stRow(k,smooth){
   };
   ST_SCR.raf=requestAnimationFrame(step);
 }
+let ST_LATE=false;
+// the staff written while out of sight, its rhythm left out: written again once it shows
+if(window.ResizeObserver) new ResizeObserver(()=>{ if(ST_LATE&&$("staffBox").getClientRects().length) requestAnimationFrame(()=>{ if(ST_LATE){ try{ drawStaff(); }catch(err){} } }); }).observe($("staffBox"));
 function drawStaff(){
   const box=$("staffBox"), svg=$("staffSvg");
   if(!box||box.hidden||!S.notes) return;
@@ -10950,8 +11078,11 @@ function drawStaff(){
   // the rhythm guess, on every page: each note's values, split at the bar
   // lines and tied (rgPieces)
   const pzPlain=window.PZA&&$("lvBox").classList.contains("pzst")&&PZA.side!=="rhy";
-  const RM= RG.ok&&!pzPlain? RG_M[RG.meter] : null;
-  const RX=rgRestIdx();
+  // not on screen (a paused take read quietly): written without the rhythm until it is, the rhythm not read for it
+  const stVis=$("staffBox").getClientRects().length>0;
+  ST_LATE= !!(RG.ok&&!pzPlain&&RG_DUE&&!stVis);
+  const RM= RG.ok&&!pzPlain&&!ST_LATE? RG_M[RG.meter] : null;
+  const RX= RM? rgRestIdx() : new Map();
   ev.forEach(e=>{
     e.rp=e.pcs=e.rests=null;
     const p= RM&&RG.pos.get(e.k);
@@ -12270,6 +12401,13 @@ const RG_M={"2/4":{bar:2,beat:1,kind:"simple"},"3/4":{bar:3,beat:1,kind:"simple"
   "4/4":{bar:4,beat:1,kind:"simple"},"6/8":{bar:3,beat:1.5,kind:"compound"}};
 const RG_MIN=8;
 const RG={ok:false,user:{},cands:[],qb:0,meter:"4/4",pos:new Map(),on:new WeakMap()};
+/* The rhythm is read when first wanted - its page, the staff shown with it, the click track - not with every reading:
+   a paused take's quiet reading was held up by it (0.1 s a time, twice) with no one looking. rgBuild leaves the work
+   in RG_DUE; reading any of what it finds does it first. */
+let RG_DUE=null;
+{ const D={}; for(const k of ["cands","qb","meter","pos","ts","ks","dev"]){ D[k]=RG[k];
+    Object.defineProperty(RG,k,{get(){ if(RG_DUE) rgDue(); return D[k]; },set(v){ D[k]=v; },enumerable:true,configurable:true}); } }
+function rgDue(){ const f=RG_DUE; RG_DUE=null; if(f) f(); }
 /* Several readings are followed at once (W of them), and the one that fits
    best by the end is kept: a note put in the wrong place early does not drag
    every note after it along. Readings that agree on where the latest note
@@ -12535,14 +12673,14 @@ function rgRead(N,ks,ts,qb,meter,guess,halve=true){
    kept for the take; the rest is guessed again around it. */
 function rgBuild(){
   const N=S.notes||[], ks=N.map((n,k)=>k).filter(k=>isFinite(N[k].t0)&&isFinite(N[k].t1));
-  RG.ok=ks.length>=RG_MIN;
-  if(RG.ok){
+  RG.ok=ks.length>=RG_MIN; RG_DUE=null;
+  if(RG.ok) RG_DUE=()=>{
     if(ks.some(k=>!RG.on.has(N[k]))){ const o=onsets(N); ks.forEach(k=>{ if(!RG.on.has(N[k])) RG.on.set(N[k],o[k]); }); }
     const ts=[];
     ks.forEach((k,i)=>ts.push(i? Math.max(RG.on.get(N[k]),ts[i-1]+0.02) : RG.on.get(N[k])));
     RG.cands=rgScan(ts.slice(0,240));
     rgApply(N,ks,ts);
-  }
+  };
   $("rsNav").querySelector('[data-v="rhy"]').hidden=!RG.ok;
   $("rsNav").classList.toggle("four",false);   // three tabs at most
 }
@@ -14412,7 +14550,7 @@ async function pzaLiveSettle(L,buf){
   while(performance.now()-t0<5000&&LV===L&&L.paused){
     const behind=buf.duration-0.4-(LVS.bgEnd||0), prov=lvProv().length;
     if(!LVBG_BUSY&&!LVBG_AGAIN&&(behind<=0||!prov)) break;
-    const pi=window.preInfo&&window.preInfo(); if(!LVBG_BUSY&&!LVBG_AGAIN&&(!pi||pi.done)) break;   // its reader finished: nothing more will come
+    const pi=window.preInfo&&window.preInfo(); if(!LVBG_BUSY&&!LVBG_AGAIN&&(!pi||pi.done||pi.rest)) break;   // its reader finished (or resting, all of the take read): nothing more will come
     // nothing new for a while, the reader resting: the last notes are left to the whole take's reading (they had held
     // it up the full 5 s - the reader stops short of a paused take's end)
     const now=(LVS.bgEnd||0)+"|"+prov+"|"+JSON.stringify(pi||"");
@@ -15514,20 +15652,54 @@ async function vcModel(){
   // the engine and model sit at the very end of the page: wait for the page to be read that far
   if(document.readyState==="loading") await new Promise(r=>document.addEventListener("DOMContentLoaded",r,{once:true}));
   if(!window.Vosk) (0,eval)(document.getElementById("vosk-lib").textContent);
-  // the model and the engine's WebAssembly (gzipped), kept at 7 bits a character (b7: denser than base64); a value
-  // that would be NUL, a line end or "<" is written as one character U+0080 + index*128 + the next 7 bits
-  const b7=id=>{ const el=document.getElementById(id), txt=el.textContent, len=+el.dataset.len, u=new Uint8Array(len), ILL=[0,10,13,60];
-    let acc=0, n=0, o=0; const put=v=>{ acc=(acc<<7)|v; n+=7; if(n>=8){ n-=8; if(o<len) u[o++]=(acc>>n)&255; acc&=(1<<n)-1; } };
-    for(let i=0;i<txt.length&&o<len;i++){ const c=txt.charCodeAt(i); if(c<128) put(c); else { const k=c-0x80; put(ILL[k>>7]); put(k&127); } }
-    return u; };
-  const wasm=await new Response(new Blob([b7("vosk-wasm")]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-  const u=b7("vosk-model");
+  const {model,wasm}=await vcBytes();
   // the bytes go to the engine's worker the moment it is made: it may not fetch anything from a page opened from a file
   const OW=window.Worker; let p;
-  window.Worker=function(s,o){ const wk=new OW(s,o); wk.postMessage({sonoscopeModel:u.buffer,sonoscopeWasm:wasm},[u.buffer,wasm]); return wk; };
+  window.Worker=function(s,o){ const wk=new OW(s,o); wk.postMessage({sonoscopeModel:model,sonoscopeWasm:wasm},[model,wasm]); return wk; };
   try{ p=window.Vosk.createModel("sonoscope-model.tar.gz",-1); } finally{ window.Worker=OW; }
   VC_MODEL=await p;
+  // the page's own copy of them let go: 31 MB of text (twice that as the page holds it) kept for the whole visit
+  for(const id of ["vosk-model","vosk-wasm","vosk-lib"]){ const el=document.getElementById(id); if(el) el.textContent=""; }
   return VC_MODEL;
+}
+/* The model and the engine's WebAssembly (gzipped), kept in the page at 7 bits a character (b7: denser than base64; a
+   value that would be NUL, a line end or "<" is written as one character U+0080 + index*128 + the next 7 bits). Read
+   back in a worker - a third of a second of the page's own time at every visit, voice commands being on - and kept,
+   read, in the browser's storage (VC_DB), so the next visit takes them from there; a page with a new model has a key
+   of its own and puts the old one out. */
+const VC_DB="sonoscope-voice";
+function vcBytes(){
+  const me=document.getElementById("vosk-model"), we=document.getElementById("vosk-wasm");
+  const h=s=>{ let x=2166136261; for(let i=0;i<s.length;i++){ x^=s.charCodeAt(i); x=Math.imul(x,16777619); } return (x>>>0).toString(36); };
+  const key=[me.dataset.len,we.dataset.len,h(me.textContent.slice(0,65536)),h(me.textContent.slice(-65536)),h(we.textContent.slice(0,65536))].join(".");
+  const src=`const ST="b";
+const b7=(txt,len)=>{ const u=new Uint8Array(len), ILL=[0,10,13,60]; let acc=0, n=0, o=0;
+  const put=v=>{ acc=(acc<<7)|v; n+=7; if(n>=8){ n-=8; if(o<len) u[o++]=(acc>>n)&255; acc&=(1<<n)-1; } };
+  for(let i=0;i<txt.length&&o<len;i++){ const c=txt.charCodeAt(i); if(c<128) put(c); else { const k=c-0x80; put(ILL[k>>7]); put(k&127); } }
+  return u; };
+const open=name=>new Promise((res,rej)=>{ const r=indexedDB.open(name,1); r.onupgradeneeded=()=>r.result.createObjectStore(ST); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); });
+const get=(db,k)=>new Promise(res=>{ try{ const q=db.transaction(ST).objectStore(ST).get(k); q.onsuccess=()=>res(q.result); q.onerror=()=>res(null); }catch(e){ res(null); } });
+const put=(db,k,v)=>new Promise(res=>{ try{ const t=db.transaction(ST,"readwrite"), s=t.objectStore(ST); s.clear(); s.put(v,k); t.oncomplete=t.onerror=t.onabort=()=>res(); }catch(e){ res(); } });
+let db=null, key=null;
+onmessage=async e=>{ const m=e.data;
+  try{
+    if(m.key){ key=m.key; try{ db=await open(m.db); }catch(x){ db=null; }
+      const v= db? await get(db,key) : null;
+      if(v&&v.model instanceof ArrayBuffer&&v.wasm instanceof ArrayBuffer&&v.model.byteLength===m.mlen){ postMessage({model:v.model,wasm:v.wasm,cached:true},[v.model,v.wasm]); return; }
+      postMessage({need:true}); return; }
+    const model=b7(m.model,m.mlen).buffer;
+    const wasm=await new Response(new Blob([b7(m.wasm,m.wlen)]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    if(db) await put(db,key,{model,wasm});
+    postMessage({model,wasm,cached:false},[model,wasm]);
+  }catch(x){ postMessage({err:String(x&&x.message||x)}); } };`;
+  return new Promise((res,rej)=>{
+    let w; try{ w=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"}))); }catch(err){ rej(err); return; }
+    w.onmessage=e=>{ const m=e.data;
+      if(m.need){ w.postMessage({model:me.textContent,mlen:+me.dataset.len,wasm:we.textContent,wlen:+we.dataset.len}); return; }
+      w.terminate(); window.vcCached=!!m.cached; m.err? rej(new Error(m.err)) : res(m); };
+    w.onerror=e=>{ w.terminate(); rej(new Error(e.message||"worker")); };
+    w.postMessage({key,db:VC_DB,mlen:+me.dataset.len});
+  });
 }
 async function vcStart(){
   const tok=VC.tok=(VC.tok||0)+1;
@@ -24649,7 +24821,11 @@ window.sfAnalyze=async(x,yieldFn)=>{
   await bpLoad();
   const txt=id=>document.getElementById(id).textContent;
   if(!window.sfTake) (0,eval)(txt("sf-whole"));
-  const run=()=>window.sfTake(window.tf,txt("sf-model"),x,SR,{yieldFn});
+  // a paused take read quietly: the card's numbers waited for without holding the page (the busy screen up, at once is
+  // quicker), in blocks of the size whose programs are built already (bpWarm) - a size of its own built them anew, the
+  // page held up a second a time, three times; each frame's numbers the same at any size
+  const q=typeof ANA_QUIET!=="undefined"&&ANA_QUIET;
+  const run=()=>window.sfTake(window.tf,txt("sf-model"),x,SR,q? {yieldFn,async:true,block:PRE_BLOCK,breath:25} : {yieldFn});
   let r;
   try{ r=await run(); }
   catch(err){
@@ -24699,7 +24875,7 @@ window.preStart=L=>{
 window.preDrop=()=>{ if(PRE&&PRE.sf) PRE.sf.dispose(); PRE=null; };
 // for the tests: switch it, and forget the last take's results
 window.preUse=v=>{ PRE_USE=v; };
-window.preInfo=()=>PRE&&{fixDt:PRE.fixDt, yin:PRE.yin&&PRE.yin.get().n, safe:PRE.safe, len:PRE.x&&PRE.x.length, fin:PRE.fin, done:PRE.done, hold:!!PRE.hold, tail:PRE.wm===false? "off" : PRE.wm&&PRE.wm.raw? "on" : "-"};
+window.preInfo=()=>PRE&&{fixDt:PRE.fixDt, yin:PRE.yin&&PRE.yin.get().n, safe:PRE.safe, len:PRE.x&&PRE.x.length, fin:PRE.fin, done:PRE.done, rest:!!PRE.rest, hold:!!PRE.hold, tail:PRE.wm===false? "off" : PRE.wm&&PRE.wm.raw? "on" : "-"};
 window.preX=()=>PRE&&PRE.x;   // for the tests: the signal read so far
 window.anaForget=()=>{ BP_LAST=SF_LAST=null; YIN_LAST=MONO_LAST=RF_LAST=null; };
 // the recording so far, read back and brought down to the analysis rate
@@ -24919,7 +25095,7 @@ async function preLoop(P){
     if(P.L.clicks.length){ window.preDrop(); return; }
     if(st==="recording") P.stillRead=false;
     if(!P.reading&&(st==="recording"? performance.now()-P.readAt>(PRE_FIX&&LV===P.L? PRE_EVERY_LIVE : PRE_EVERY)*1000 : !P.stillRead||st==="inactive"&&!P.fin)){
-      P.reading=true; try{ await preRead(P); } finally{ P.reading=false; }
+      P.reading=true; P.rest=false; try{ await preRead(P); } finally{ P.reading=false; }
       continue;
     }
     const d=await preIdle(st==="recording"? PRE_IDLE_REC : 400);
@@ -24931,6 +25107,8 @@ async function preLoop(P){
     try{ more=await P.busy; } finally{ P.busy=null; }
     // the live view's recent past, redrawn from what is done (preFix)
     if(PRE_FIX&&LV===P.L&&(st==="recording"||st==="paused")){ const d2=await preIdle(st==="recording"? PRE_IDLE_REC : 400); if(PRE===P&&!P.hold) preFix(P); }   // paused too: the notes still being found are written
+    // paused, all of it read and nothing left to do: its last notes handed to the staff (pzaLiveSettle need wait no more)
+    P.rest= !more&&st==="paused"&&P.stillRead&&P.L.mr.state==="paused";
     if(!more) await preSleep(st==="recording"? 400 : 250);
   }
 }
@@ -25040,8 +25218,39 @@ function bpRead(m,frames,onsets,contours,opt){
    else is going on: building its shaders holds the page up for most of a
    second, which in the middle of an Analyze froze the busy screen. Not while
    a take is being recorded - then it waits for the next quiet moment. */
+/* The models' graphics programs built first, away from the page: run once with ENGINE_COMPILE_ONLY, each op's program
+   is only handed to the driver, which builds them side by side (KHR_parallel_shader_compile), and they are waited for
+   without holding the page; the warm-up's own runs after find them built. Built the usual way - one at a time, each the
+   first time it ran - they held the page up 4.7 s, 1.2 s, 1 s and 0.9 s in its first seconds (2026-12-03), a press or a
+   metronome started then waiting it out. Only the ops in here run meanwhile, at once: anything else on the card then
+   would compute nothing. Where the browser cannot build them aside, the warm-up builds them as before. */
+async function tfPrebuild(build){
+  const tf=window.tf; if(!tf||tf.getBackend()!=="webgl") return false;
+  const be=tf.backend(); if(!be||!be.checkCompileCompletionAsync||!be.getUniformLocations||!(be.gpgpu&&be.gpgpu.parallelCompilationExtension)) return false;
+  let ok=true;
+  tf.env().set("ENGINE_COMPILE_ONLY",true);
+  try{ tf.tidy(build); }catch(err){ ok=false; } finally{ tf.env().set("ENGINE_COMPILE_ONLY",false); }
+  try{ await be.checkCompileCompletionAsync(); be.getUniformLocations(); }
+  catch(err){ ok=false; for(const k of Object.keys(be.binaryCache||{})) if(!be.binaryCache[k].uniformLocations) delete be.binaryCache[k]; }   // built again when run
+  return ok;
+}
+// Basic Pitch's window, the trained pitch model's two sizes of block (PRE_BLOCK, the first and every one after), the
+// note model's block: what the warm-up runs
+async function bpPrebuild(){
+  const {model}=await bpLoad(), tf=window.tf, g=await model.model, txt=id=>document.getElementById(id).textContent;
+  if(!window.sfStream) (0,eval)(txt("sf-whole"));
+  const K=window.sfModel(txt("sf-model")), P=window.sfParts, N= typeof nmTensors==="function"? nmTensors(tf) : null;
+  if(typeof LV!=="undefined"&&LV) return false;   // recording meanwhile: the models are its now
+  return tfPrebuild(()=>{
+    const GW=22050*2-256, W=15;
+    for(const t of g.execute(tf.zeros([1,GW,1]),["Identity_1","Identity_2","Identity"])){ const e=t.slice([0,W,0],[-1,t.shape[1]-2*W,-1]); e.reshape([e.shape[0]*e.shape[1],e.shape[2]]); }
+    if(P&&P.layers&&P.run){ const L=P.layers(tf,K); for(const n of [PRE_BLOCK+16,PRE_BLOCK+32]) P.run(tf,L,tf.zeros([1,n,128,3])); }
+    if(N){ const T=NM_BLOCK+2*NM_EDGE; nmNet(tf,N,tf.zeros([1,T,88,4]),tf.zeros([1,T,1,1])); }
+  });
+}
 const bpWarm=()=>{
   if(typeof LV!=="undefined"&&LV){ setTimeout(bpWarm,5000); return; }
+  if(!bpWarm.pre){ bpWarm.pre=true; bpPrebuild().catch(()=>false).then(()=>{ (window.requestIdleCallback||(f=>setTimeout(f,0)))(bpWarm,{timeout:4000}); }); return; }
   // and the trained pitch model's, for the two sizes of block the analysis
   // run while a take is recorded uses (the first, and every one after): 5 s
   // of silence holds both, so that analysis never builds them
