@@ -1949,16 +1949,15 @@ b.lvdyn.dynbar{display:block;height:auto!important;line-height:1!important;font-
 .tabs .ti .tpend,.tabs .ti .thm,.tabs .ti .thh{transform-box:view-box}
 .tabs .ti .tpend{transform-origin:8px 11.5px}
 .tabs .ti .thm,.tabs .ti .thh{transform-origin:8px 8px}
-.tabs button[data-tab="ana"] .ti .tw1,.tabs button[data-tab="ana"] .ti .tw2{opacity:0}
 .tabs button.sounding .ti .tpend{animation:tSwing var(--mtbeat,1s) ease-in-out infinite alternate}
 @keyframes tSwing{from{transform:rotate(26deg)}to{transform:rotate(-26deg)}}   /* either side of upright */
-.tabs button.sounding .ti .tw1,.tabs button.recording .ti .tw1{animation:tWave 1.2s ease-out infinite}
-.tabs button.sounding .ti .tw2,.tabs button.recording .ti .tw2{animation:tWave 1.2s ease-out .3s infinite}
+.tabs button.sounding .ti .tw1{animation:tWave 1.2s ease-out infinite}
+.tabs button.sounding .ti .tw2{animation:tWave 1.2s ease-out .3s infinite}
 @keyframes tWave{0%{opacity:.15}30%{opacity:1}100%{opacity:.15}}
 .tabs button.sounding .ti .thm{animation:tTurn 3s linear infinite}
 .tabs button.sounding .ti .thh{animation:tTurn 36s linear infinite}
 @keyframes tTurn{to{transform:rotate(360deg)}}
-/* recording: one arch rises off the microphone's top, widening, and fades */
+/* recording: one wave rises off the microphone's top, widening as it goes up, and fades away */
 .tabs .ti{overflow:visible}
 .tabs .ti .tarc{opacity:0;transform-box:view-box;transform-origin:8px 3px}
 .tabs button.recording .ti .tarc{animation:tArc 1.4s ease-out infinite}
@@ -2187,7 +2186,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   <header class="bar">
     <div class="bar-l">
       <nav class="tabs" role="tablist" aria-label="Section">
-        <button role="tab" data-tab="ana" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tw1" d="M13.3 2.6c.7.9.7 2.3 0 3.2M2.7 2.6c-.7.9-.7 2.3 0 3.2"/><path class="tw2" d="M15.1 1.4c1.1 1.6 1.1 4 0 5.6M.9 1.4c-1.1 1.6-1.1 4 0 5.6"/></svg>Record</button>
+        <button role="tab" data-tab="ana" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tarc" d="M5.4 1.3Q8-.5 10.6 1.3"/></svg>Record</button>
         <button role="tab" data-tab="met" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.5h3.6L13 14.5H3z"/><path class="tpend" d="M8 11.5V3.7"/></svg>Metronome</button>
         <button role="tab" data-tab="drn" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h2.5l3.5-3v10l-3.5-3H1.5z"/><path class="tw1" d="M10 5.5a3.5 3.5 0 0 1 0 5"/><path class="tw2" d="M12 3.5a6 6 0 0 1 0 9"/></svg>Drone</button>
         <button role="tab" data-tab="clk" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path class="thm" d="M8 8V4.6"/><path class="thh" d="M8 8l2.4 1.5"/></svg>Clock</button>
@@ -2317,7 +2316,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   <header class="bar">
     <div class="bar-l">
       <nav class="tabs" role="tablist" aria-label="Section">
-        <button role="tab" data-tab="ana" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tw1" d="M13.3 2.6c.7.9.7 2.3 0 3.2M2.7 2.6c-.7.9-.7 2.3 0 3.2"/><path class="tw2" d="M15.1 1.4c1.1 1.6 1.1 4 0 5.6M.9 1.4c-1.1 1.6-1.1 4 0 5.6"/></svg>Record</button>
+        <button role="tab" data-tab="ana" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tarc" d="M5.4 1.3Q8-.5 10.6 1.3"/></svg>Record</button>
         <button role="tab" data-tab="met" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.5h3.6L13 14.5H3z"/><path class="tpend" d="M8 11.5V3.7"/></svg>Metronome</button>
         <button role="tab" data-tab="drn" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h2.5l3.5-3v10l-3.5-3H1.5z"/><path class="tw1" d="M10 5.5a3.5 3.5 0 0 1 0 5"/><path class="tw2" d="M12 3.5a6 6 0 0 1 0 9"/></svg>Drone</button>
         <button role="tab" data-tab="clk" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path class="thm" d="M8 8V4.6"/><path class="thh" d="M8 8l2.4 1.5"/></svg>Clock</button>
@@ -2459,7 +2458,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   <header class="bar">
     <div class="bar-l">
       <nav class="tabs" role="tablist" aria-label="Section">
-        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tw1" d="M13.3 2.6c.7.9.7 2.3 0 3.2M2.7 2.6c-.7.9-.7 2.3 0 3.2"/><path class="tw2" d="M15.1 1.4c1.1 1.6 1.1 4 0 5.6M.9 1.4c-1.1 1.6-1.1 4 0 5.6"/></svg>Record</button>
+        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tarc" d="M5.4 1.3Q8-.5 10.6 1.3"/></svg>Record</button>
         <button role="tab" data-tab="met" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.5h3.6L13 14.5H3z"/><path class="tpend" d="M8 11.5V3.7"/></svg>Metronome</button>
         <button role="tab" data-tab="drn" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h2.5l3.5-3v10l-3.5-3H1.5z"/><path class="tw1" d="M10 5.5a3.5 3.5 0 0 1 0 5"/><path class="tw2" d="M12 3.5a6 6 0 0 1 0 9"/></svg>Drone</button>
         <button role="tab" data-tab="clk" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path class="thm" d="M8 8V4.6"/><path class="thh" d="M8 8l2.4 1.5"/></svg>Clock</button>
@@ -2519,7 +2518,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   <header class="bar">
     <div class="bar-l">
       <nav class="tabs" role="tablist" aria-label="Section">
-        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tw1" d="M13.3 2.6c.7.9.7 2.3 0 3.2M2.7 2.6c-.7.9-.7 2.3 0 3.2"/><path class="tw2" d="M15.1 1.4c1.1 1.6 1.1 4 0 5.6M.9 1.4c-1.1 1.6-1.1 4 0 5.6"/></svg>Record</button>
+        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tarc" d="M5.4 1.3Q8-.5 10.6 1.3"/></svg>Record</button>
         <button role="tab" data-tab="met" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.5h3.6L13 14.5H3z"/><path class="tpend" d="M8 11.5V3.7"/></svg>Metronome</button>
         <button role="tab" data-tab="rhy" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="4" cy="12.6" rx="2.2" ry="1.6"/><ellipse cx="11.6" cy="11.1" rx="2.2" ry="1.6"/><path d="M6.2 12.4V3.6l7.6-1.6v9"/><path d="M6.2 6.3l7.6-1.6"/></svg>Rhythm</button>
         <button role="tab" data-tab="drn" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h2.5l3.5-3v10l-3.5-3H1.5z"/><path class="tw1" d="M10 5.5a3.5 3.5 0 0 1 0 5"/><path class="tw2" d="M12 3.5a6 6 0 0 1 0 9"/></svg>Drone</button>
@@ -2566,7 +2565,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   <header class="bar">
     <div class="bar-l">
       <nav class="tabs" role="tablist" aria-label="Section">
-        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tw1" d="M13.3 2.6c.7.9.7 2.3 0 3.2M2.7 2.6c-.7.9-.7 2.3 0 3.2"/><path class="tw2" d="M15.1 1.4c1.1 1.6 1.1 4 0 5.6M.9 1.4c-1.1 1.6-1.1 4 0 5.6"/></svg>Record</button>
+        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tarc" d="M5.4 1.3Q8-.5 10.6 1.3"/></svg>Record</button>
         <button role="tab" data-tab="met" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.5h3.6L13 14.5H3z"/><path class="tpend" d="M8 11.5V3.7"/></svg>Metronome</button>
         <button role="tab" data-tab="drn" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h2.5l3.5-3v10l-3.5-3H1.5z"/><path class="tw1" d="M10 5.5a3.5 3.5 0 0 1 0 5"/><path class="tw2" d="M12 3.5a6 6 0 0 1 0 9"/></svg>Drone</button>
         <button role="tab" data-tab="clk" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path class="thm" d="M8 8V4.6"/><path class="thh" d="M8 8l2.4 1.5"/></svg>Clock</button>
@@ -2601,7 +2600,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   <header class="bar">
     <div class="bar-l">
       <nav class="tabs" role="tablist" aria-label="Section">
-        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tw1" d="M13.3 2.6c.7.9.7 2.3 0 3.2M2.7 2.6c-.7.9-.7 2.3 0 3.2"/><path class="tw2" d="M15.1 1.4c1.1 1.6 1.1 4 0 5.6M.9 1.4c-1.1 1.6-1.1 4 0 5.6"/></svg>Record</button>
+        <button role="tab" data-tab="ana" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z"/><path d="M3.9 7a4.1 4.1 0 0 0 8.2 0M8 11.1v2.9M5.8 14h4.4"/><path class="tarc" d="M5.4 1.3Q8-.5 10.6 1.3"/></svg>Record</button>
         <button role="tab" data-tab="met" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.5h3.6L13 14.5H3z"/><path class="tpend" d="M8 11.5V3.7"/></svg>Metronome</button>
         <button role="tab" data-tab="drn" aria-selected="false"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h2.5l3.5-3v10l-3.5-3H1.5z"/><path class="tw1" d="M10 5.5a3.5 3.5 0 0 1 0 5"/><path class="tw2" d="M12 3.5a6 6 0 0 1 0 9"/></svg>Drone</button>
         <button role="tab" data-tab="clk" aria-selected="true"><svg class="ti" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path class="thm" d="M8 8V4.6"/><path class="thh" d="M8 8l2.4 1.5"/></svg>Clock</button>
@@ -9113,34 +9112,43 @@ async function clickShapes(fs,list){
   return at.map(p=>out.slice(Math.floor(p)-1,Math.floor(p)-1+L));
 }
 async function clickClean(buf,C){
-  const fs=buf.sampleRate, SH=await clickShapes(fs,C.list);
+  const fs=buf.sampleRate, SH=await clickShapes(fs,C.list), nc=buf.numberOfChannels, ys=[];
+  for(let ch=0;ch<nc;ch++) ys.push(buf.getChannelData(ch));
+  // A channel the same as one before it - a one-mic take recorded as two, as most are - is cleaned once and copied:
+  // the second pass had doubled the wait at a pause (2.6 s more for a 40 s take). The others are cleaned at once, a
+  // worker each (each worker takes its own copy before any channel is written).
+  const twin=ys.map((y,ch)=>{ for(let p=0;p<ch;p++){ const q=ys[p]; let i=0; while(i<y.length&&y[i]===q[i]) i++; if(i===y.length) return p; } return -1; });
+  const runs=ys.map((y,ch)=> twin[ch]<0&&ckWorker(ch)? ckOff(ch,y,fs,C,SH) : null);
   let info=null;
-  for(let ch=0;ch<buf.numberOfChannels;ch++){
-    const y=buf.getChannelData(ch); let r=null;
-    const m= ckWorker()? await ckOff(y,fs,C,SH) : null;
-    if(m&&!m.err){ y.set(m.y); r=m.r; } else r=clickCleanCh(y,fs,C,SH);
+  for(let ch=0;ch<nc;ch++){
+    const y=ys[ch]; let r=null;
+    if(twin[ch]>=0) y.set(ys[twin[ch]]);
+    else{ const m= runs[ch]? await runs[ch] : null;
+      if(m&&!m.err){ y.set(m.y); r=m.r; } else r=clickCleanCh(y,fs,C,SH); }
     if(!ch) info=r; }
   return info;
 }
 /* The clicks taken out in a worker of its own: the sums over a 25 s take (4.4 s of them) had held the page up in one
    piece - the metronome's beats, the player, every press waited. The same functions over the same numbers, so the
    same sound; where no worker can be made, here as before. */
-let CK_W=null, CK_WOK=true, CK_WN=0; const CK_WQ=new Map();
-function ckWorker(){
-  if(CK_W||!CK_WOK) return CK_W;
+let CK_WS=[], CK_WOK=true, CK_WN=0; const CK_WQ=new Map();
+function ckWorker(i=0){
+  if(CK_WS[i]||!CK_WOK) return CK_WS[i]||null;
+  let CK_W=null;
   try{
     const K=Object.entries({CK_TPL,CK_ROOM,CK_SEARCH,CK_Q,CK_CUT,CK_WIN,CK_CUTMAX,CK_EST,CK_TAIL,CK_WHZ}).map(([k,v])=>`const ${k}=${JSON.stringify(v)};`);
     const src=[...K, FFT.toString(), "const clamp="+clamp.toString()+";", median.toString(), toeplitzSolve.toString(), ckLine.toString(), clickFill.toString(), clickCleanCh.toString(),
       "onmessage=e=>{ const {id,y,fs,C,SH}=e.data; let r=null, err=null; try{ r=clickCleanCh(y,fs,C,SH); }catch(x){ err=String(x&&x.stack||x); } postMessage({id,y,r,err},[y.buffer]); };"].join(String.fromCharCode(10));
     CK_W=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
     CK_W.onmessage=e=>{ const q=CK_WQ.get(e.data.id); CK_WQ.delete(e.data.id); if(q) q(e.data); };
-    CK_W.onerror=()=>{ CK_WOK=false; CK_W=null; for(const q of CK_WQ.values()) q({err:"worker"}); CK_WQ.clear(); };
+    CK_W.onerror=()=>{ CK_WOK=false; CK_WS=[]; for(const q of CK_WQ.values()) q({err:"worker"}); CK_WQ.clear(); };
+    CK_WS[i]=CK_W;
   }catch(err){ CK_WOK=false; CK_W=null; }
   return CK_W;
 }
-function ckOff(y,fs,C,SH){
-  const id=++CK_WN, a=y.slice();
-  return new Promise(res=>{ CK_WQ.set(id,res); try{ CK_W.postMessage({id,y:a,fs,C:{t0:C.t0,pause:C.pause,list:C.list},SH},[a.buffer]); }catch(err){ CK_WQ.delete(id); res({err:String(err)}); } });
+function ckOff(i,y,fs,C,SH){
+  const id=++CK_WN, a=y.slice(), W=CK_WS[i];
+  return new Promise(res=>{ CK_WQ.set(id,res); try{ W.postMessage({id,y:a,fs,C:{t0:C.t0,pause:C.pause,list:C.list},SH},[a.buffer]); }catch(err){ CK_WQ.delete(id); res({err:String(err)}); } });
 }
 function clickCleanCh(y,fs,C,SH){
   const n=y.length, Lt=SH[0].length, L=Math.ceil(CK_ROOM*fs), ms=Math.round(fs/1000);
@@ -11142,7 +11150,8 @@ function drawStaff(){
     tk.x=cur.x; cur.items.push(tk); cur.x+=tk.w;
   }
 
-  const mark=dynMarks(ev);
+  // dynamics (hairpins) only where the take is played back: not on Intonation or Rhythm
+  const mark= ANA.page==="int"||ANA.page==="rhy"? {hp:{},span:[]} : dynMarks(ev);
   let y=8, out="";
   const rowsO=[];
   sys.forEach((sy,si)=>{
@@ -12683,6 +12692,20 @@ function rgBuild(){
   };
   $("rsNav").querySelector('[data-v="rhy"]').hidden=!RG.ok;
   $("rsNav").classList.toggle("four",false);   // three tabs at most
+  // Read ahead once the page is idle, so the Rhythm page or the staff opens at once (a paused take's reading: 0.18 s
+  // at the first look, 40 s of it). Not while recording; paused, only once it has been for RG_AHEAD ms and its
+  // reading is done: play pressed straight after a pause must not wait behind this. Nor while the take plays: the
+  // player's highlight held still for it (0.15 s); nor while the metronome goes, its beat shown held still too.
+  if(RG_DUE) rgAhead(RG_DUE);
+}
+const RG_AHEAD=2000;
+function rgAhead(f){
+  const ok=()=>{ const L= typeof LV!=="undefined"? LV : null; return !L||L.paused&&performance.now()-L.paused>=RG_AHEAD; };
+  const idle=window.requestIdleCallback||(g=>setTimeout(g,50));
+  const go=()=>{ if(RG_DUE!==f) return;
+    if(ANA_QUIET||window.PZA&&PZA.run||PB.on||PB.scrub||MT.on||!ok()){ const L= typeof LV!=="undefined"? LV : null; if(L&&!L.paused) return; setTimeout(()=>idle(go),500); return; }
+    try{ rgDue(); }catch(err){} };
+  idle(go);
 }
 function rgApply(N,ks,ts){
   const U=RG.user;
@@ -14762,11 +14785,24 @@ function glSf(G,aref,t0,t1){ const r=[]; if(!G) return r; for(let j=Math.ceil(t0
 // pitchAt(t0,t1): the pitch track's readings over that stretch, as fractional notes
 // readings sitting on note t (within a third of a semitone) for GL_SIT straight: a note held, not one slid through
 function glSit(m,t){ let r=0; for(const v of m){ r= isFinite(v)&&Math.abs(v-t)<=0.33? r+1 : 0; if(r*0.016>=GL_SIT) return true; } return false; }
+// A quick note that moves the whole way but slows to a stop on its own pitch landed there: its last third moving under
+// GL_LAND of its first's speed, and sitting nearer the note than either neighbour. A fingered note in a fast scale
+// can get to its pitch late (t1128b, 8.38 s: 71.5 to 69.7 in 60 ms, then still; read with the metronome's clicks
+// taken out its middle moved 0.51 semitone, over glMv's 0.5, and it was dropped). A slide passed through keeps
+// moving; one landing in the next note settles on that note, not this one.
+const GL_LAND=0.4;
+function glLands(m,t){
+  const f=m.filter(isFinite); if(f.length<6) return false;
+  const k=Math.max(2,Math.floor(f.length/3)), v1=Math.abs(f[k-1]-f[0])/(k-1), v3=Math.abs(f[f.length-1]-f[f.length-k])/(k-1);
+  return v3<GL_LAND*v1&&Math.round(median(f.slice(-k)))===t;
+}
 function glideOut(N,pitchAt){
   if(!N||N.length<2) return N;
   const out=[], P=N.map(n=>{
     const d=n.t1-n.t0; if(d>GL_MAX) return null;
-    return {d, mv: n.gmv!=null? n.gmv : glMv(pitchAt(n.t0,n.t1))};   // marked when found (live), else read now
+    let mv= n.gmv!=null? n.gmv : glMv(pitchAt(n.t0,n.t1));   // marked when found (live), else read now
+    if(mv&&glLands(n.gtr||pitchAt(n.t0,n.t1),n.target)) mv=0;
+    return {d, mv};
   });
   // A slow slide: between two held notes a run of quick notes (each under GL_SLOW), touching, each a step of one or two
   // semitones on from the last the way the slide goes, all between the two - and the pitch track over the run gliding,
@@ -24825,7 +24861,10 @@ window.sfAnalyze=async(x,yieldFn)=>{
   // quicker), in blocks of the size whose programs are built already (bpWarm) - a size of its own built them anew, the
   // page held up a second a time, three times; each frame's numbers the same at any size
   const q=typeof ANA_QUIET!=="undefined"&&ANA_QUIET;
-  const run=()=>window.sfTake(window.tf,txt("sf-model"),x,SR,q? {yieldFn,async:true,block:PRE_BLOCK,breath:25} : {yieldFn});
+  // (SF_QBLOCK where its programs were built: 40 s read in 0.7 s, not 1.55 s - the card waited on 78 times, not 4x
+  // that; a take shorter than one such block would build its own size)
+  const qb= SF_QBLOCK_OK&&x.length>=3*SR? SF_QBLOCK : PRE_BLOCK;
+  const run=()=>window.sfTake(window.tf,txt("sf-model"),x,SR,q? {yieldFn,async:true,block:qb,breath:25} : {yieldFn});
   let r;
   try{ r=await run(); }
   catch(err){
@@ -24859,6 +24898,8 @@ window.__PRE=()=>PRE;   // for the tests (bench/livelat.js)
    of each moment given to the models (PRE_SLICE_REC), the staff's notes settled LVBG_SETTLE after their end - 5.1-5.2 s
    from a note's start to its being written, now 2.9-3.0 s; as right as before, and Analyze's reading unchanged. */
 const PRE_EVERY=4, PRE_EVERY_LIVE=0.5, PRE_MARGIN=0.25, PRE_BLOCK=32, PRE_FIX_STEP=0.2;   // PRE_BLOCK: the trained model's frames at a time (sfStream)
+// a paused take's whole reading (sfAnalyze, quiet): larger blocks, once bpPrebuild has built their programs
+const SF_QBLOCK=128; let SF_QBLOCK_OK=false;
 /* While a take records the page is seldom idle - the trace and the staff are drawn every frame - and waiting for an
    idle moment (up to 400 ms) left the analysis about 2 ms of work a second; it fell further and further behind the
    playing and the staff stopped being written until a pause. So while recording it waits at most PRE_IDLE_REC ms
@@ -25234,19 +25275,21 @@ async function tfPrebuild(build){
   catch(err){ ok=false; for(const k of Object.keys(be.binaryCache||{})) if(!be.binaryCache[k].uniformLocations) delete be.binaryCache[k]; }   // built again when run
   return ok;
 }
-// Basic Pitch's window, the trained pitch model's two sizes of block (PRE_BLOCK, the first and every one after), the
-// note model's block: what the warm-up runs
+// Basic Pitch's window, the trained pitch model's two sizes of block (PRE_BLOCK, the first and every one after) and
+// the two of a paused take's reading (SF_QBLOCK), the note model's block: what the warm-up runs
 async function bpPrebuild(){
   const {model}=await bpLoad(), tf=window.tf, g=await model.model, txt=id=>document.getElementById(id).textContent;
   if(!window.sfStream) (0,eval)(txt("sf-whole"));
   const K=window.sfModel(txt("sf-model")), P=window.sfParts, N= typeof nmTensors==="function"? nmTensors(tf) : null;
   if(typeof LV!=="undefined"&&LV) return false;   // recording meanwhile: the models are its now
-  return tfPrebuild(()=>{
+  const ok=await tfPrebuild(()=>{
     const GW=22050*2-256, W=15;
     for(const t of g.execute(tf.zeros([1,GW,1]),["Identity_1","Identity_2","Identity"])){ const e=t.slice([0,W,0],[-1,t.shape[1]-2*W,-1]); e.reshape([e.shape[0]*e.shape[1],e.shape[2]]); }
-    if(P&&P.layers&&P.run){ const L=P.layers(tf,K); for(const n of [PRE_BLOCK+16,PRE_BLOCK+32]) P.run(tf,L,tf.zeros([1,n,128,3])); }
+    if(P&&P.layers&&P.run){ const L=P.layers(tf,K); for(const n of [PRE_BLOCK+16,PRE_BLOCK+32,SF_QBLOCK+16,SF_QBLOCK+32]) P.run(tf,L,tf.zeros([1,n,128,3])); }
     if(N){ const T=NM_BLOCK+2*NM_EDGE; nmNet(tf,N,tf.zeros([1,T,88,4]),tf.zeros([1,T,1,1])); }
   });
+  SF_QBLOCK_OK= ok&&!!(P&&P.layers&&P.run);
+  return ok;
 }
 const bpWarm=()=>{
   if(typeof LV!=="undefined"&&LV){ setTimeout(bpWarm,5000); return; }
