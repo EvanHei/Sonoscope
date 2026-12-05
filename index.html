@@ -3321,21 +3321,31 @@ function nmKey(Xp,o0,n,e){
   for(let i=0;i<u.length;i++){ const v=u[i]; h1=Math.imul(h1^v,16777619); h2=(Math.imul(h2,33)+v)|0; }
   return (h1>>>0).toString(36)+"."+(h2>>>0).toString(36)+"."+o0+"."+n+"."+e;
 }
+// NM_Q blocks handed to the card before any is read back: one at a time the card sat idle while each was read back
+// and the next sent. The same blocks at the same size, so the same numbers.
+const NM_Q=4;
 async function nmRun(tf,X,nR){
   const N=nmTensors(tf), LP=new Float32Array(nR*89), OP=new Float32Array(nR*88), T=NM_BLOCK+2*NM_EDGE, keep=nR!==LVBG_NR;
   const Xp=new Float32Array(T*352), M=new Float32Array(T);
+  let wait=[];
+  const drain=async()=>{
+    const got=await Promise.all(wait.map(w=>Promise.all([w.lp.data(),w.op.data()])));   // not dataSync: that held the page up ~90 ms a run
+    wait.forEach((w,i)=>{ const [ld,od]=got[i], {s,e,key}=w; w.lp.dispose(); w.op.dispose();
+      const l=ld.slice(NM_EDGE*89,(NM_EDGE+e-s)*89), o=od.slice(NM_EDGE*88,(NM_EDGE+e-s)*88);
+      LP.set(l,s*89); OP.set(o,s*88);
+      if(key){ NM_KEEP.set(key,{lp:l,op:o}); while(NM_KEEP.size>NM_KEEP_MAX) NM_KEEP.delete(NM_KEEP.keys().next().value); } });
+    wait=[]; await tick();
+  };
   for(let s=0;s<nR;s+=NM_BLOCK){
     const a=Math.max(0,s-NM_EDGE), b=Math.min(nR,s+NM_BLOCK+NM_EDGE), e=Math.min(nR,s+NM_BLOCK), o0=a-(s-NM_EDGE);
     Xp.fill(0); Xp.set(X.subarray(a*352,b*352),o0*352); M.fill(0); M.fill(1,o0,o0+b-a);
     const key= keep? nmKey(Xp,o0,b-a,e-s) : null, had= key&&NM_KEEP.get(key);
     if(had){ LP.set(had.lp,s*89); OP.set(had.op,s*88); NM_KEEP.delete(key); NM_KEEP.set(key,had); continue; }
     const [lp,op]=tf.tidy(()=>nmNet(tf,N,tf.tensor4d(Xp,[1,T,88,4]),tf.tensor4d(M,[1,T,1,1])));
-    const ld=await lp.data(), od=await op.data(); lp.dispose(); op.dispose();   // not dataSync: that held the page up ~90 ms a run
-    const l=ld.slice(NM_EDGE*89,(NM_EDGE+e-s)*89), o=od.slice(NM_EDGE*88,(NM_EDGE+e-s)*88);
-    LP.set(l,s*89); OP.set(o,s*88);
-    if(key){ NM_KEEP.set(key,{lp:l,op:o}); while(NM_KEEP.size>NM_KEEP_MAX) NM_KEEP.delete(NM_KEEP.keys().next().value); }
-    await tick();
+    wait.push({s,e,key,lp,op});
+    if(wait.length>=NM_Q) await drain();
   }
+  if(wait.length) await drain();
   return {LP,OP};
 }
 function nmDecode(LP,OP,nR){
@@ -9357,13 +9367,15 @@ function toeplitzSolve(r,p,eps){
   const Rr=new Float64Array(N), Ri=new Float64Array(N);
   for(let j=0;j<L;j++){ Rr[j]=r[j]; if(j) Rr[N-j]=r[j]; }
   F.forward(Rr,Ri);                                 // a real, even sequence: its transform is real
-  const load=eps*r[0], xr=new Float64Array(N), xi=new Float64Array(N);
+  // each product by the transform of a real signal at half the cost (realForward): the solve was two thirds of
+  // taking the clicks out of a take (1.5 s of 2.4 for 40 s), 400 steps of it twice
+  const load=eps*r[0], xr=new Float64Array(N), xi=new Float64Array(N), H=N>>1;
   const mul=(v,out)=>{
-    xr.fill(0); xi.fill(0);
+    xr.fill(0);
     for(let i=0;i<L;i++) xr[i]=v[i];
-    F.forward(xr,xi);
-    for(let k=0;k<N;k++){ xr[k]*=Rr[k]; xi[k]*=Rr[k]; }
-    F.inverse(xr,xi);
+    F.realForward(xr,xi);
+    for(let k=0;k<=H;k++){ xr[k]*=Rr[k]; xi[k]*=Rr[k]; }
+    F.realInverse(xr,xi);
     for(let i=0;i<L;i++) out[i]=xr[i]+load*v[i];
   };
   const x=new Float64Array(L), res=Float64Array.from(p), d=Float64Array.from(p), Ad=new Float64Array(L);
@@ -14790,11 +14802,17 @@ function glSit(m,t){ let r=0; for(const v of m){ r= isFinite(v)&&Math.abs(v-t)<=
 // can get to its pitch late (t1128b, 8.38 s: 71.5 to 69.7 in 60 ms, then still; read with the metronome's clicks
 // taken out its middle moved 0.51 semitone, over glMv's 0.5, and it was dropped). A slide passed through keeps
 // moving; one landing in the next note settles on that note, not this one.
-const GL_LAND=0.4;
+// And it must sit there: its last GL_SETN readings at least (and a third of them), within GL_SET of where it ends. A
+// slide slowing into the next note had a piece of it pass over the note between slowly enough to count (made slides,
+// bench/slides.js: 56 to 51 over 0.3 s, a 52 of 0.12 s, its last two readings within 0.35 and still going); the
+// t1128b notes sit there five (70 at 8.38 s) and three of six (72 at 59.63 s, in an E-flat scale going up).
+const GL_LAND=0.4, GL_SET=0.35, GL_SETN=3;
 function glLands(m,t){
   const f=m.filter(isFinite); if(f.length<6) return false;
   const k=Math.max(2,Math.floor(f.length/3)), v1=Math.abs(f[k-1]-f[0])/(k-1), v3=Math.abs(f[f.length-1]-f[f.length-k])/(k-1);
-  return v3<GL_LAND*v1&&Math.round(median(f.slice(-k)))===t;
+  const at=median(f.slice(-k)); if(!(v3<GL_LAND*v1)||Math.round(at)!==t) return false;
+  let s=0; for(let i=f.length-1;i>=0&&Math.abs(f[i]-at)<=GL_SET;i--) s++;
+  return s>=Math.max(GL_SETN,Math.ceil(f.length/3));
 }
 function glideOut(N,pitchAt){
   if(!N||N.length<2) return N;
@@ -24831,6 +24849,34 @@ function bpStream(model){
   };
 }
 window.bpStream=bpStream;
+/* bpStream's windows over a whole take, BP_QBATCH of them handed to the card before any is read back: one at a time
+   the card was waited on three times a window and sat idle between, 24 windows for 40 s (1.5 s of a paused metronome
+   take's reading). Each window run on its own as before (put through the model together, the windows' numbers were
+   not the same), in the same order, the same rows kept. */
+const BP_QBATCH=8;
+async function bpWhole(model,x){
+  const tf=window.tf, SR=22050, HOP=256, G=SR*2-HOP, OV=30, W=OV/2, PAD=OV*HOP/2, J=G-OV*HOP, B=BP_QBATCH;
+  const g=await model.model, n=x.length+PAD, r=Math.floor(x.length*Math.floor(SR/HOP)/SR);
+  const starts=[]; for(let s=0;s<n;s+=J) starts.push(s);
+  const frames=[], onsets=[], contours=[], buf=new Float32Array(G);
+  let k=0, h=0;
+  while(k<starts.length&&h<r){
+    const cnt=Math.min(B,starts.length-k), outs=[];
+    for(let b=0;b<cnt;b++){
+      const s0=starts[k+b];
+      for(let i=0;i<G;i++){ const q=s0+i-PAD; buf[i]= q>=0&&q<x.length? x[q] : 0; }
+      outs.push(tf.tidy(()=>g.execute(tf.tensor3d(buf,[1,G,1]),["Identity_1","Identity_2","Identity"])
+        .map(t=>{ const e=t.slice([0,W,0],[-1,t.shape[1]-2*W,-1]); return e.reshape([e.shape[0]*e.shape[1],e.shape[2]]); })));
+    }
+    const got=await Promise.all(outs.map(T=>Promise.all(T.map(t=>t.array()))));
+    outs.forEach(T=>tf.dispose(T));
+    for(const [o,s1,a] of got){ if(h>=r) break; for(let i=0;i<o.length;i++){ frames.push(o[i]); onsets.push(s1[i]); contours.push(a[i]); } h+=o.length; }
+    k+=cnt;
+  }
+  frames.length=onsets.length=contours.length=Math.min(frames.length,r);
+  return {frames,onsets,contours};
+}
+window.bpWhole=bpWhole; window.bpLoad=bpLoad;   // for the tests (bench/bpbatch.js)
 window.bpLast=()=>BP_LAST;
 const bpKey=x=>{ let h=x.length; for(let i=0;i<x.length;i+=997) h=(h*31+Math.round(x[i]*1e6))|0; return h; };
 window.bpKey=bpKey;
@@ -24840,7 +24886,9 @@ window.bpNotes=async(x,opt={})=>{
   let frames, onsets, contours;
   const key=bpKey(x);
   if(BP_LAST&&BP_LAST.key===key){ ({frames,onsets,contours}=BP_LAST); return bpRead(m,frames,onsets,contours,opt); }
-  const run=async()=>{ const s=bpStream(model); await s.feed(x,x.length,true,Infinity); ({frames,onsets,contours}=s.result()); };
+  const run=async()=>{
+    if(x.length>=4*SR*2){ ({frames,onsets,contours}=await bpWhole(model,x)); return; }
+    const s=bpStream(model); await s.feed(x,x.length,true,Infinity); ({frames,onsets,contours}=s.result()); };
   // The graphics card does the work where it can. Some cards fail to build
   // the model's shaders for some lengths of audio; the processor then does
   // it instead - slower, but it gets there.
