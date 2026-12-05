@@ -14955,11 +14955,15 @@ function lvBgNotes(line,midi,voiced,t0,upTo,ft,ctx){
   if(!LAY2||!ctx||!lay2On()) return;
   if(LVS.lv!==LV){ LVS.lv=LV; lvStaffReset(); }
   lvBgWarm();
-  if(LVBG_BUSY){ LVBG_AGAIN=[line,midi,voiced,t0,upTo,ft,ctx]; return; }   // kept, run when this one is done (a dropped one held its notes back a pass)
+  const L=LV;
+  if(LVBG_BUSY){ LVBG_AGAIN={L,a:[line,midi,voiced,t0,upTo,ft,ctx]}; return; }   // kept, run when this one is done (a dropped one held its notes back a pass)
   LVBG_BUSY=true;
-  lvBgNM(midi,voiced,upTo,ft,ctx).catch(err=>{ window.lvBgErr=String(err&&err.stack||err); }).finally(()=>{ LVBG_BUSY=false; const a=LVBG_AGAIN; LVBG_AGAIN=null; if(a) lvBgNotes(...a); });
+  lvBgNM(midi,voiced,upTo,ft,ctx,L).catch(err=>{ window.lvBgErr=String(err&&err.stack||err); }).finally(()=>{ LVBG_BUSY=false; const q=LVBG_AGAIN; LVBG_AGAIN=null; if(q&&q.L===LV) lvBgNotes(...q.a); });
 }
-async function lvBgNM(midi,voiced,upTo,ft,c){
+// L: the take this pass reads. Restart pressed while a pass was in the model, the next take's staff had been set up by
+// the time it came back, and the last take's notes went onto it - and its end with them: the new take's notes before
+// that time counted as written, none of them filled in (nor faint) until the new take had got past it.
+async function lvBgNM(midi,voiced,upTo,ft,c,L){
   const fps=22050/256, done=LVS.bgEnd||0;
   if(upTo-(LV&&LV.paused? 0.1 : LVBG_SETTLE)-done<(LV&&LV.paused? 0.05 : LVBG_MIN)) return;
   // from a little before what is written (for context) to as far as the analysis has gone
@@ -14977,7 +14981,7 @@ async function lvBgNM(midi,voiced,upTo,ft,c){
   // the model's inputs are read at once; S is put back before its run is awaited
   try{ S.sfa=G2; S.aref=c.aref; pr=nmLine(Bs,ms,vs,LVBG_NR); } finally{ S.sfa=was.sfa; S.aref=was.aref; }
   let line=await pr;
-  if(LVS.lv!==LV) return;
+  if(LVS.lv!==LV||LV!==L) return;
   if(RS_USE){ try{ S.sfa=G2; line=nmSplit(line,c.x.subarray(Math.round(off*SR)),Bs); } finally{ S.sfa=was.sfa; } }
   const settle=upTo-(LV&&LV.paused? 0.1 : LVBG_SETTLE), N=[];   // paused: nothing more comes after the end
   let end=settle;
@@ -15732,10 +15736,16 @@ onmessage=async e=>{ const m=e.data;
     let w; try{ w=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"}))); }catch(err){ rej(err); return; }
     w.onmessage=e=>{ const m=e.data;
       if(m.need){ w.postMessage({model:me.textContent,mlen:+me.dataset.len,wasm:we.textContent,wlen:+we.dataset.len}); return; }
-      w.terminate(); window.vcCached=!!m.cached; m.err? rej(new Error(m.err)) : res(m); };
+      w.terminate(); window.vcCached=!!m.cached; if(!m.err) vcPersist(); m.err? rej(new Error(m.err)) : res(m); };
     w.onerror=e=>{ w.terminate(); rej(new Error(e.message||"worker")); };
     w.postMessage({key,db:VC_DB,mlen:+me.dataset.len});
   });
+}
+// The stored model (about 50 MB) asked to be kept: storage the browser may otherwise clear when the disk runs low,
+// and the next visit would read the model out of the page again. Chrome grants or refuses without asking; asked once.
+function vcPersist(){
+  try{ const S=navigator.storage; if(!S||!S.persist||vcPersist.done) return; vcPersist.done=true;
+    S.persisted().then(p=>p||S.persist()).then(p=>{ window.vcKept=!!p; }).catch(()=>{}); }catch(err){}
 }
 async function vcStart(){
   const tok=VC.tok=(VC.tok||0)+1;
