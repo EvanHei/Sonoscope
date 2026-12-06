@@ -3162,6 +3162,41 @@ function dropGlides(notes,midi){
    half a semitone) - the tracker is the finer for intonation - and elsewhere
    the pitch read from the note's own first partials in a short spectrum. */
 let BP_USE=true, BP_TIDY=false;
+/* Sonoscope's own note model's notes, cleared of two things it hears that are not notes (2026-12-06: a slow C minor
+   scale with vibrato, and the user's own takes). The same note started again inside a held one with no new stroke - a
+   vibrato's swell: the onset weak (under AMT_REON) and the sound not dipping (by AMT_DIP dB or more) - is joined to it.
+   A sound well under the take's playing - the bow put down, a knock: its 10 ms levels' mean AMT_QUIET dB or more under
+   the take's loud level (95th percentile) - is dropped. On the MusicNet cello takes the first took 36 extras and 15
+   real repeats away (F1 0.930 to 0.933, the model's notes as they come), the second touched nothing; in the user's
+   takes the quietest real note (a soft run up to E flat 6) was 28 dB under, every knock 37 or more. The onset's
+   strength is this model's: check AMT_REON again when the weights change. lv: the take's levels so far (amtLevels),
+   kept between calls while recording. */
+const AMT_REON=0.6, AMT_DIP=6, AMT_QUIET=-33;
+function amtLevels(x,lv){
+  const H=Math.round(SR*0.01); lv=lv||{db:[],n:0};
+  for(let i=lv.n;i+H<=x.length;i+=H){ let s=0; for(let j=i;j<i+H;j++) s+=x[j]*x[j]; lv.db.push(10*Math.log10(s/H+1e-12)); lv.n=i+H; }
+  return lv;
+}
+function amtClean(ev,x,lv){
+  lv=amtLevels(x,lv); const db=lv.db, H=Math.round(SR*0.01);
+  if(db.length<10) return ev;
+  const ref=db.slice().sort((p,q)=>p-q)[Math.floor(0.95*db.length)];
+  const at=(t0,t1)=>{ const a=Math.max(0,Math.floor(t0*SR/H)), b=Math.min(db.length,Math.max(a+1,Math.floor(t1*SR/H))); return db.slice(a,b); };
+  const avg=a=>a.reduce((p,q)=>p+q,0)/a.length;
+  const L=ev.slice().sort((p,q)=>p.t0-q.t0||p.midi-q.midi), out=[];
+  for(const n of L){
+    const lev=at(n.t0,n.t1);
+    if(lev.length&&avg(lev)-ref<AMT_QUIET) continue;
+    let a=null;
+    for(let j=out.length-1;j>=0&&out[j].t0>n.t0-3;j--){ const p=out[j]; if(p.midi===n.midi&&n.t0-p.t1<=0.08&&p.t1>n.t0-0.5){ a=p; break; } }
+    if(a&&n.on!=null&&n.on<AMT_REON){
+      const w=at(n.t0-0.3,n.t0+0.3).sort((p,q)=>p-q), lo=at(n.t0-0.06,n.t0+0.04);
+      if(w.length&&lo.length&&w[w.length>>1]-Math.min(...lo)<AMT_DIP){ a.t1=Math.max(a.t1,n.t1); continue; }
+    }
+    out.push({...n});
+  }
+  return out;
+}
 // Sonoscope's own note model in place of Basic Pitch (amtNotes, in analyze), and slides and slivers cleared from
 // its notes as from the tracker's
 let AMT_USE=true, AMT_TIDY=false;
@@ -9678,7 +9713,7 @@ async function analyze(buf,stay){
       const ev=await window.amtNotes(x,()=>tick());
       await tick(true);
       S.tc=0;
-      S.notes=bpNotesOf(bpLine(ev),x,midi,voiced,frames,nF); S.bpUsed=true;
+      S.notes=bpNotesOf(bpLine(amtClean(ev,x)),x,midi,voiced,frames,nF); S.bpUsed=true;
       await tick(true);
       if(AMT_TIDY){ dropGlides(S.notes,midi); tidyNotes(S.notes,midi,frames,x,fftD,reD,imD,hannD); }
     }
@@ -16602,7 +16637,7 @@ function decode(P,A,T,on,fr){
       const lo=Math.max(i+1,e-3), hi=Math.min(T,e+3);
       if(hi>lo){ let q=lo; for(let u=lo+1;u<hi;u++) if(P[fo+u]>P[fo+q]) q=u; if(P[fo+q]>=0.3) t1=refine(P,fo,q,T)*dt; }
       let amp=0; for(let u=i;u<e;u++) amp+=A[k*T+u];
-      out.push({t0,t1:Math.max(t1,t0+dt/2),midi:k+MIDI0,amp:amp/Math.max(1,e-i)}); } }
+      out.push({t0,t1:Math.max(t1,t0+dt/2),midi:k+MIDI0,amp:amp/Math.max(1,e-i),on:P[yo+i]}); } }   // on: the onset's peak
   return out.sort((a,b)=>a.t0-b.t0||a.midi-b.midi); }
 
 async function amtTake(tf,txt,x,sr,o={}){
@@ -25531,7 +25566,7 @@ async function lvBgAmtRun(P,L,end,pz){
   for(let t=0;t<T;t++) for(let k=0;k<KY;k++){
     for(let c=0;c<3;c++) PP[(c*KY+k)*T+t]=Q.P[((r0+t)*3+c)*KY+k];
     AA[k*T+t]=Q.A[(r0+t)*KY+k]; }
-  const t00=r0*fs, line=bpLine(A.decode(PP,AA,T,K.th[0],K.th[1]));
+  const t00=r0*fs, line=bpLine(amtClean(A.decode(PP,AA,T,K.th[0],K.th[1]).map(n=>({...n,t0:n.t0+t00,t1:n.t1+t00})),x,P.amtLv||(P.amtLv=amtLevels(x))));
   const F=P.fixCtx, ft=k=>(k*HOP+WIN/2)/SR;
   const midi= F? F.midi : new Float32Array(0), voiced= F? F.voiced : new Uint8Array(0);
   const c= F? {...F.c,x} : {x,G:{hz:[],conf:[]},aref:S.arefLive()};
@@ -25541,7 +25576,7 @@ async function lvBgAmtRun(P,L,end,pz){
   const settle= tail? end-0.02 : (f0+fin)*fs-4*fs, N=[];
   let upto=Math.max(done,settle);
   for(const q of line){
-    const t0=q.t0+t00; let t1=q.t1+t00;
+    const t0=q.t0; let t1=q.t1;
     if(t0<done-0.02) continue;                    // written already
     if(t1>settle){
       if(tail&&t0<settle) t1=Math.min(t1,end);    // paused: nothing more comes, so as it stands
