@@ -25476,13 +25476,18 @@ async function preLoop(P){
   }
 }
 /* The Record staff from Sonoscope's own note model (AMT_LIVE), in place of the learned note line over the tracker's
-   frames: every AMT_LIVE_STEP s it reads the last 5 s recorded - its own window, so it hears them as Analyze does -
-   and its notes are written once they end AMT_LIVE_EDGE s short of what is recorded: it reads each moment both ways,
-   and its last half second has nothing after it yet (Analyze leaves the same half second of each window; 0.35 s
-   wrote notes 0.17 s sooner, 1.3% fewer of them as Analyze has them). Paused, all of them to the pause. It needs only the sound, so it
-   runs as soon as the recording is read back, not behind the tracker and the other models (they lag 2-4 s). A note's
-   cents from the tracker's frames where the background analysis has them, else from the sound. */
-const AMT_LIVE=true, AMT_LIVE_STEP=0.5, AMT_LIVE_EDGE=0.5;
+   frames, read the way Analyze reads the whole take: 5 s windows, each starting AMT_LIVE_EDGE s before the end of
+   what the windows before it settled, and the model's readings (onset, sustain, offset, per key and frame) kept from
+   each where it has heard at least that much either side - it reads each moment both ways. Those readings make one
+   reading of the take so far, and its notes are written once settled, never changed after. A window is read every
+   AMT_LIVE_STEP s, as soon as the recording is read back - it needs only the sound, not the tracker and the other
+   models (they lag 2-4 s) - and not before the first whole 5 s, as Analyze's first window has. Paused, the readings
+   to the pause, and every note in them. A note's cents from the tracker's frames where the background analysis has
+   them, else from the sound.
+   (2026-12-06: each window read on its own, as first done, wrote a slow scale's D2 and Eb2 an octave up and left out
+   G2, B3 and A4: a note was dropped as written whenever the note before it was taken to end a little after it began,
+   and windows at the take's start were read padded with silence.) */
+const AMT_LIVE=true, AMT_LIVE_STEP=0.5, AMT_LIVE_EDGE=0.5, AMT_LIVE_BACK=8;   // BACK: s of readings before what is written that are read for notes
 const amtLiveOn=()=>AMT_LIVE&&AMT_USE&&!!window.amtParts&&!$("dsOn").checked;
 let AMTL_K=null;
 // a moment for the page between pieces of the pass, after its timers: scheduler.yield, which goes before them, wrote
@@ -25492,41 +25497,59 @@ function lvBgAmt(P){
   if(AMT_LIVE&&AMT_USE&&!window.amtParts&&window.tf) (0,eval)(document.getElementById("amt-code").textContent);
   if(!amtLiveOn()||LVBG_BUSY||!LAY2||!lay2On()) return;
   const L=P.L; if(LV!==L||!P.x) return;
-  const pz=!!L.paused, end=(pz&&P.stillRead? P.x.length : P.safe)/SR;
-  if(end<1||end-(P.amtAt||0)<(pz? 0.02 : AMT_LIVE_STEP)) return;
+  const A=window.amtParts, pz=!!L.paused, end=(pz&&P.stillRead? P.x.length : P.safe)/SR;
+  if(!pz&&end<A.WIN/A.SR) return;                  // the first whole window
+  if(end-(P.amtAt||0)<(pz? 0.02 : AMT_LIVE_STEP)) return;
   if(LVS.lv!==LV){ LVS.lv=LV; lvStaffReset(); }
-  P.amtAt=end; LVBG_BUSY=true;
+  LVBG_BUSY=true;
   lvBgAmtRun(P,L,end,pz).catch(err=>{ window.lvBgErr=String(err&&err.stack||err); }).finally(()=>{ LVBG_BUSY=false; });
 }
 async function lvBgAmtRun(P,L,end,pz){
-  const A=window.amtParts, x=P.x, done=LVS.bgEnd||0;
+  const A=window.amtParts, x=P.x, done=LVS.bgEnd||0, KY=88;
   const K=AMTL_K||(AMTL_K=A.unpack(document.getElementById("amt-model").textContent));
-  // the last 5 s, from a sample the two rates share (Analyze's resampling of the whole take has the same samples there)
-  const gcd=(p,q)=>q? gcd(q,p%q) : p, dn=SR/gcd(SR,A.SR), span=Math.floor(A.WIN*SR/A.SR), n1=Math.min(x.length,Math.round(end*SR));
-  const a=Math.max(0,Math.ceil((n1-span)/dn)*dn), off=a/SR;
-  const C=await A.curves(window.tf,K,A.resample(x.subarray(a,n1),SR),{batch:1,keep:true,every:8,yieldFn:amtYield});
-  if(LVS.lv!==LV||LV!==L) return;
-  const line=bpLine(A.decode(C.P,C.A,C.T,K.th[0],K.th[1]));
+  const fs=A.HOP/A.SR, span=A.WIN/A.SR, edge=Math.round(AMT_LIVE_EDGE/fs);
+  // the take's readings so far, frame by frame (onset, sustain, offset per key; each key's level): fin frames settled
+  const Q=P.amtQ||(P.amtQ={P:new Float32Array(3*KY*4096),A:new Float32Array(KY*4096),cap:4096,fin:0});
+  // the window: a whole 5 s, to here - or, a long way behind, from edge frames before the first not settled - starting
+  // on a frame both rates' samples meet (0.16 s); padded only when a take paused under 5 s is all there is
+  const grid=0.16, off=Math.max(0,Math.floor((Math.min(end-span,(Q.fin-edge)*fs)+1e-6)/grid)*grid), e=Math.min(end,off+span);
+  const C=await A.curves(window.tf,K,A.resample(x.subarray(Math.round(off*SR),Math.min(x.length,Math.round(e*SR))),SR),{batch:1,keep:true,every:8,yieldFn:amtYield});
+  if(LVS.lv!==LV||LV!==L||P.amtQ!==Q) return;
+  P.amtAt=e;
+  const f0=Math.round(off/fs), tail= pz&&e>=end-1e-6;   // paused at its end: its readings to the end, not settled
+  const fin=Math.min(C.T,Math.floor((e-off)/fs)+1-edge), keep= tail? C.T : fin, from=Math.max(0,Q.fin-f0);
+  if(f0+keep>Q.cap){ let cap=Q.cap; while(cap<f0+keep) cap*=2;
+    const P2=new Float32Array(3*KY*cap), A2=new Float32Array(KY*cap); P2.set(Q.P); A2.set(Q.A); Q.P=P2; Q.A=A2; Q.cap=cap; }
+  for(let t=from;t<keep;t++) for(let k=0;k<KY;k++){
+    for(let c=0;c<3;c++) Q.P[((f0+t)*3+c)*KY+k]=C.P[(c*KY+k)*C.T+t];
+    Q.A[(f0+t)*KY+k]=C.A[k*C.T+t]; }
+  Q.fin=Math.max(Q.fin,f0+fin);
+  // the notes of the readings from AMT_LIVE_BACK s before what is written, laid out as decode reads them
+  const r0=Math.max(0,Math.floor((done-AMT_LIVE_BACK)/fs)), r1=f0+keep, T=r1-r0;
+  if(T<2) return;
+  const PP=new Float32Array(3*KY*T), AA=new Float32Array(KY*T);
+  for(let t=0;t<T;t++) for(let k=0;k<KY;k++){
+    for(let c=0;c<3;c++) PP[(c*KY+k)*T+t]=Q.P[((r0+t)*3+c)*KY+k];
+    AA[k*T+t]=Q.A[(r0+t)*KY+k]; }
+  const t00=r0*fs, line=bpLine(A.decode(PP,AA,T,K.th[0],K.th[1]));
   const F=P.fixCtx, ft=k=>(k*HOP+WIN/2)/SR;
   const midi= F? F.midi : new Float32Array(0), voiced= F? F.voiced : new Uint8Array(0);
   const c= F? {...F.c,x} : {x,G:{hz:[],conf:[]},aref:S.arefLive()};
   const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,c),t0,t1,second:null,key:m+"@"+t0.toFixed(2),
     ...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});   // moving the whole way: part of a slide (glideOut)
-  const settle= pz? end-0.02 : end-AMT_LIVE_EDGE, N=[];
-  let upto=settle;
+  // settled: ending a few frames short of the settled readings (a note's end is read from the frames either side)
+  const settle= tail? end-0.02 : (f0+fin)*fs-4*fs, N=[];
+  let upto=Math.max(done,settle);
   for(const q of line){
-    const t0=q.t0+off; let t1=q.t1+off, last=false;
+    const t0=q.t0+t00; let t1=q.t1+t00;
     if(t0<done-0.02) continue;                    // written already
     if(t1>settle){
-      if(pz&&t0<settle) t1=Math.min(t1,end);      // paused: nothing more comes, so as it stands
-      // held so long its start is leaving the window: written as it stands, to here
-      else if(!N.length&&off>0&&t0<off+1&&settle-t0>0.2){ t1=settle; last=true; }
-      else{ upto=Math.min(upto,t0); break; } }   // not settled: from here next time
+      if(tail&&t0<settle) t1=Math.min(t1,end);    // paused: nothing more comes, so as it stands
+      else{ upto=Math.max(done,Math.min(upto,t0)); break; } }   // not settled: from here next time
     N.push(note(q.midi,t0,t1));
-    if(last){ upto=t1; break; }
   }
   LVS.bg.push(...N);
-  LVS.bgEnd=Math.max(done,upto);
+  LVS.bgEnd=upto;
   if(N.length){ LVS.bgRev++; if(F) await lvMatch(c,midi,voiced,ft); }
   if(LV&&LV.paused) lvStaffDraw();     // paused, nothing else draws it
 }
