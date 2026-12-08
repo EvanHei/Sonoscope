@@ -3171,8 +3171,12 @@ let BP_USE=true, BP_TIDY=false;
    real repeats with no dip), under 0.45 nothing (0.8557 to 0.8556), and it still joins the scale's vibrato splits of
    onset 0.43 and 0.44; the quiet rule moved them by 0.0003. In the user's takes the quietest real note (a soft run up
    to E flat 6) was 28 dB under, every knock 37 or more. The onset's strength is this model's: run clean_tune.py
-   again when the weights change. lv: the take's levels so far (amtLevels), kept between calls while recording. */
-const AMT_REON=0.45, AMT_DIP=6, AMT_QUIET=-33;
+   again when the weights change. lv: the take's levels so far (amtLevels), kept between calls while recording.
+   Nor anything under AMT_FLOOR dB at all (10 ms levels' mean): the model hears each 5 s brought up to full loudness,
+   so in a take of nothing but the room (where the take's loud level is the room itself) its faint tones and knocks
+   came out as notes - 16 in 30 s of the user's room, at -43 to -66 dB; the user's quietest real notes are -39, the
+   MusicNet cellos' -39 to -42. (LIVE_FLOOR is the same for the live view's own pitch.) */
+const AMT_REON=0.45, AMT_DIP=6, AMT_QUIET=-33, AMT_FLOOR=-45;
 function amtLevels(x,lv){
   const H=Math.round(SR*0.01); lv=lv||{db:[],n:0};
   for(let i=lv.n;i+H<=x.length;i+=H){ let s=0; for(let j=i;j<i+H;j++) s+=x[j]*x[j]; lv.db.push(10*Math.log10(s/H+1e-12)); lv.n=i+H; }
@@ -3187,7 +3191,7 @@ function amtClean(ev,x,lv){
   const L=ev.slice().sort((p,q)=>p.t0-q.t0||p.midi-q.midi), out=[];
   for(const n of L){
     const lev=at(n.t0,n.t1);
-    if(lev.length&&avg(lev)-ref<AMT_QUIET) continue;
+    if(lev.length&&(avg(lev)-ref<AMT_QUIET||avg(lev)<AMT_FLOOR)) continue;
     let a=null;
     for(let j=out.length-1;j>=0&&out[j].t0>n.t0-3;j--){ const p=out[j]; if(p.midi===n.midi&&n.t0-p.t1<=0.08&&p.t1>n.t0-0.5){ a=p; break; } }
     if(a&&n.on!=null&&n.on<AMT_REON){
@@ -8403,6 +8407,7 @@ function topPeaks(mag,binHz,half,mx){
     .map(p=>[+p.f.toFixed(2),+(p.a/mx).toFixed(4)]);
 }
 
+const LIVE_FLOOR=Math.pow(10,-45/20);   // -45 dB: under the quietest note played (AMT_FLOOR)
 const LV_CLEAN_AP=0.06;           // aperiodicity under which a frame is a clean tone
 const LV_CLEAN_LO=0.03;           // its floor, as a share of the take's loudest (30 dB down)
 /* ---- the metronome, heard live ----
@@ -8691,7 +8696,9 @@ function liveFrame(){
   // A clean tone counts further down than the rest: high notes are bowed
   // quietly, and a take with a loud open string in it put them under the
   // usual floor, where they broke up or vanished. Noise never reads as clean.
-  let voiced= p.f0>0 && (p.ap<0.30 && p.rms>Math.max(LV.peak*0.05,2e-4) || p.ap<LV_CLEAN_AP && p.rms>Math.max(LV.peak*LV_CLEAN_LO,2e-4));
+  // Nor anything under LIVE_FLOOR at all: the floors above follow the take's loudest, which with nothing played is
+  // the room itself, and its faint tones went down as faint notes (2026-12-07: 48 in 30 s of the user's room).
+  let voiced= p.f0>0 && (p.ap<0.30 && p.rms>Math.max(LV.peak*0.05,LIVE_FLOOR) || p.ap<LV_CLEAN_AP && p.rms>Math.max(LV.peak*LV_CLEAN_LO,LIVE_FLOOR));
 
   const aref=S.arefLive(), search= DS_MODE==="on"||dsAutoOn();
   let cents=NaN, midi=NaN, c2=NaN, f0=p.f0;
@@ -8949,9 +8956,16 @@ function lscNotes(){
    The notes are still followed as they are played, for the key they would
    be written in, which the lanes spell their names by. Worked out again only
    when the notes have changed. */
+/* The staff is drawn again at once when a note comes, goes or changes, but for the faint note's cents, which move
+   every frame, at most every LSC_CENTS ms: drawn at every look (LSC_EVERY), the whole staff was laid out 40 times a
+   second, a growing share of the page's time while recording - the pitch ruler and the readouts stuttered
+   (2026-12-07: 3.1 s of every 40 s, against 1.3 s before looks went from every 50 ms to every 16). */
+const LSC_CENTS=100;
 function lscDraw(){
   if(!LV) return;
-  lvStaffDraw(lscNotes().map((n,i)=>Object.assign(n,{i})));
+  const pv=lvProv(), last=pv.length? pv[pv.length-1] : null, now=performance.now();
+  const k=LVS.bgRev+"|"+lvDrawn().length+"|"+pv.length+"|"+(last? last.key : "")+"|"+(LV.paused? 1 : 0)+"|"+$("dsOn").checked;
+  if(k!==LV.lscK||now-(LV.lscC||0)>=LSC_CENTS){ LV.lscK=k; LV.lscC=now; lvStaffDraw(lscNotes().map((n,i)=>Object.assign(n,{i}))); }
   const N=lscNotes().slice(-LSC_KEEP).map((n,i)=>Object.assign(n,{i}));
   const sig=N.length+"|"+N.slice(-3).map(n=>n.key).join(",");
   if(LV.lsc.drawn===sig) return;
@@ -14803,7 +14817,7 @@ function lvBgCentsOf(t0,t1,m,midi,voiced,ft,c){
   if(!cs.length) for(let j=Math.ceil(t0/0.016);j<t1/0.016&&j<c.G.hz.length;j++){
     if(!(c.G.conf[j]>=0.5&&c.G.hz[j]>0)) continue;
     const d=1200*Math.log2(c.G.hz[j]/(c.aref*Math.pow(2,(m-69)/12))); if(Math.abs(d)<50) cs.push(d); }
-  if(!cs.length){ const d=lvBgCents(c.x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); if(isFinite(d)) cs.push(d); }
+  if(!cs.length&&c.x){ const d=lvBgCents(c.x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); if(isFinite(d)) cs.push(d); }
   return cs.length? median(cs) : NaN;
 }
 /* The notes written so far matched as Analyze matches a take (xMatch, xFix): a note read at the wrong pitch where
@@ -25647,7 +25661,11 @@ async function lvBgAmtRun(P,L,end,pz){
   const F=P.fixCtx, ft=k=>(k*HOP+WIN/2)/SR;
   const midi= F? F.midi : new Float32Array(0), voiced= F? F.voiced : new Uint8Array(0);
   const c= F? {...F.c,x} : {x,G:{hz:[],conf:[]},aref:S.arefLive()};
-  const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,c),t0,t1,second:null,key:m+"@"+t0.toFixed(2),
+  // a note's cents from the trackers' frames, which reach it a second or two after this pass writes it - till then
+  // none, and put in by a later pass; read from the sound itself only paused. Read from the sound at once, as they
+  // were, they cost up to 24 ms a note on the page and the pitch ruler stuttered (2026-12-07).
+  const cq= pz? c : {...c,x:null};
+  const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,cq),t0,t1,second:null,key:m+"@"+t0.toFixed(2),
     ...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});   // moving the whole way: part of a slide (glideOut)
   // settled: ending a few frames short of the settled readings (a note's end is read from the frames either side)
   const settle= tail? end-0.02 : (f0+fin)*fs-4*fs, N=[];
@@ -25672,7 +25690,11 @@ async function lvBgAmtRun(P,L,end,pz){
   LVS.bg.push(...M); if(LVS.bg.length!==was||M.length) LVS.bg.sort((a,b)=>a.t0-b.t0);
   LVS.amtEnd=upto;
   LVS.bgEnd=LVS.bg.reduce((e,n)=>n.lsc? Math.max(e,n.t1) : e,upto);   // the live view's notes not yet read past
-  if(M.length||LVS.bg.length!==was+M.length){ LVS.bgRev++; if(F) await lvMatch(c,midi,voiced,ft); }
+  let filled=0;   // cents the trackers had not reached when written
+  for(const n of LVS.bg) if(!n.lsc&&!isFinite(n.cents)){ const v=lvBgCentsOf(n.t0,n.t1,n.target,midi,voiced,ft,cq); if(isFinite(v)){ n.cents=v; filled++; } }
+  const changed= M.length||LVS.bg.length!==was+M.length;
+  if(changed||filled) LVS.bgRev++;
+  if(changed&&F) await lvMatch(cq,midi,voiced,ft);
   if(LV&&LV.paused) lvStaffDraw();     // paused, nothing else draws it
 }
 /* The live view's recent past, redrawn from this analysis: the notes of the
