@@ -3588,6 +3588,7 @@ function bpLineOf(ev,x,midi,voiced,nF,B){
   return line;
 }
 // the line's notes as the tracker's frames, each frame the tracker read as another note re-read from the note's partials
+const BP_CTR_MIN=0.25;
 function bpNotesOf(line,x,midi,voiced,frames,nF){
   const ft=k=>(k*HOP+WIN/2)/SR;
   const notes=[];
@@ -3620,13 +3621,33 @@ function bpNotesOf(line,x,midi,voiced,frames,nF){
         }
       }
     }
-    // where the tracker heard something else, the note's own partials say how high it is
+    // A note played well off its semitone, or with a wide vibrato, has frames over half a semitone from the model's
+    // note that are still that note: agreement is judged from the note's own centre (the median of the frames within
+    // 0.9 of the model's note), not from the semitone, and those frames keep the tracker's reading. (2026-12-09: a
+    // note 44 cents flat was re-read at the model's semitone, 0 cents, and a wide vibrato near the half-way point was
+    // read 24 cents toward the semitone.)
+    // Only in a note long enough to have a centre of its own (BP_CTR_MIN s): in a quick run most of a short note's
+    // frames are its neighbours', a semitone off, and its centre went with them (2026-12-09: a fast take's 0.1 s
+    // notes read 50-100 cents off).
+    const near9= idx.length*HOP/SR>=BP_CTR_MIN? idx.filter(i=>voiced[i]&&Math.abs(midi[i]-n.midi)<=0.9).map(i=>midi[i]) : [];
+    const ctr= near9.length&&near9.length>=idx.length*0.3? median(near9) : n.midi;
+    if(near9.length&&Math.abs(ctr-n.midi)<=0.6){
+      const set=new Set(agree);
+      for(const i of idx) if(!set.has(i)&&voiced[i]&&Math.abs(midi[i]-ctr)<=0.5&&Math.abs(midi[i]-n.midi)<=0.95) set.add(i);
+      agree=idx.filter(i=>set.has(i));
+    }
+    // where the tracker heard something else, the note's own partials say how high it is; where they say nothing,
+    // the frame keeps the note's height but no reading of its own (nc: left out of the note's cents)
+    const agreeS=new Set(agree), long=idx.length*HOP/SR>=BP_CTR_MIN;
     for(const i of idx){
-      if(agree.includes(i)) continue;
-      const m=bpPartials(x,i,n.midi);
+      if(agreeS.has(i)) continue;
+      let m=bpPartials(x,i,ctr), nc=0;
+      // a short note's frames with none keep the note's own height, read with the rest, as before: with so few
+      // frames, the others left alone read 50-100 cents off on a fast take
+      if(!isFinite(m)){ m=ctr; nc= long? 1 : 0; }
       midi[i]=m; voiced[i]=1;
       const near=Math.round(m);
-      Object.assign(frames[i],{f0:S.aref*Math.pow(2,(m-69)/12),midi:m,cents:(m-near)*100,v:1});
+      Object.assign(frames[i],{f0:S.aref*Math.pow(2,(m-69)/12),midi:m,cents:(m-near)*100,v:1,nc});
     }
     notes.push({idx,bp:n,agree:agree.length});
   }
@@ -4137,7 +4158,7 @@ function bpPartials(x,i,m0){
     const off= den<0? 0.5*(a-d)/den : 0, f=(bb+off)*bHz/h;
     sw+=p; sm+=p*(69+12*Math.log2(f/S.aref));
   }
-  return sw>0? sm/sw : m0;
+  return sw>0? sm/sw : NaN;
 }
 /* How loud a note's fundamental is in the short spectrum at frame i, against the spectrum's loudest peak: 0 where
    nothing stands within 40 cents of it. (bpNotesOf: the period a third repeats at has next to none of its own.) */
@@ -4156,7 +4177,8 @@ function bpCents(notes){
     if(!nt.bp) continue;
     if(nt.target!==nt.bp.midi){
       nt.target=nt.bp.midi; nt.name=noteName(nt.target);
-      nt.cents=median(nt.idx.map(i=>(S.midi[i]-nt.target)*100).filter(isFinite));
+      const own=nt.idx.filter(i=>!(S.frames&&S.frames[i]&&S.frames[i].nc));
+      nt.cents=median((own.length>=3? own : nt.idx).map(i=>(S.midi[i]-nt.target)*100).filter(isFinite));
     }
   }
 }
@@ -4325,7 +4347,27 @@ function* measureNotesG(notes,midi,frames,x,fft,re,im,hann0){
     nt.target=Math.round(median(coreMidi));
     nt.name=noteName(nt.target);
     const cents=coreMidi.map(m=>(m-nt.target)*100);
-    nt.cents=median(cents);
+    // the frames read for themselves (bpNotesOf's nc: no partial found, the note's height stood in)
+    const own=core.filter(i=>!frames[i].nc);
+    nt.cents= own.length>=Math.max(3,core.length*0.25)? noteCentre(core.map(i=>frames[i].nc? NaN : (midi[i]-nt.target)*100),fsP) : median(cents);
+    // and from its partials (pairVoice, no other voice): on cello tones at known pitches 90% within 1-2 cents against
+    // the tracker's 2.7, which read 1.2 cents sharp on average (2026-12-09). Every frame of the middle, or every
+    // second in a long note, so a vibrato still has four readings a cycle.
+    // only where the note fills the spectrum's window (noteSpec: 93-371 ms) - else its neighbours are in it too
+    // and not in a note under BP_CTR_MIN s: on the user's fast takes (2026-11-28) its 0.1-0.25 s notes read further off
+    // from their partials than from the tracker, 30 cents or more on 69 notes against 54
+    if(NOTE_PART&&nt.dur>=BP_CTR_MIN&&core.length>=4&&noteSpecN(S.aref*Math.pow(2,(nt.target-69)/12),nt.dur)){
+      const st= core.length>60? 2 : 1, fT=S.aref*Math.pow(2,(nt.target-69)/12), pc=[];
+      let e=fT*Math.pow(2,clamp(nt.cents,-60,60)/1200);
+      for(let q=0;q<core.length;q+=st){
+        const j=core[q];
+        if(frames[j].nc||!(frames[j].f0>0)){ pc.push(NaN); continue; }
+        const so=noteSpec(x,j*HOP+WIN/2,e,nt.dur);
+        const c=pairVoice(so.mag,so.half,so.binHz,e,0,fT);
+        if(isFinite(c)&&Math.abs(c-nt.cents)<=PART_LEASH){ pc.push(c); e=fT*Math.pow(2,c/1200); } else pc.push(NaN);
+      }
+      if(pc.filter(isFinite).length>=Math.max(3,pc.length*0.5)){ nt.cYin=nt.cents; nt.cents=noteCentre(pc,fsP/st); }
+    }
 
     // slow centre line (250 ms moving average) -> drift + steadiness
     const wSm=Math.max(3,Math.round(0.25*fsP)|1);
@@ -4666,6 +4708,36 @@ function lineFit(a){
   return den!==0? (L*sxy-sx*sy)/den*(L-1) : NaN;
 }
 
+/* A note's pitch: the centre its vibrato swings about. The median of a vibrato's readings leans toward whichever
+   swing the stretch happens to end on (up to 6 cents on cello tones with 30-40 cent vibrato, 2026-12-09); averaged
+   over exactly one cycle at a time the swing cancels, and the median of those averages is the centre. Without a
+   clear vibrato (3.5-8.5 Hz, the readings' correlation at its period over 0.3, more than 3 cents wide), the median.
+   fs: readings a second; NaN readings are bridged. */
+function noteCentre(v,fs){
+  const ok=v.filter(isFinite);
+  if(ok.length<8) return ok.length? median(ok) : NaN;
+  const n=v.length, a=new Float64Array(n);
+  let last=ok[0]; for(let i=0;i<n;i++){ if(isFinite(v[i])) last=v[i]; a[i]=last; }
+  const tr=movAvg(Array.from(a),Math.max(3,Math.round(0.3*fs)|1)), r=a.map((x,i)=>x-tr[i]);
+  let e0=0; for(let i=0;i<n;i++) e0+=r[i]*r[i];
+  if(!(e0>0)||Math.sqrt(e0/n)*2.83<3) return median(ok);
+  let best=0, bl=0;
+  for(let L=Math.floor(fs/8.5);L<=Math.ceil(fs/3.5)&&L<n/2;L++){
+    let c=0; for(let i=0;i+L<n;i++) c+=r[i]*r[i+L];
+    c/=e0*(n-L)/n;
+    if(c>best){ best=c; bl=L; }
+  }
+  if(best<0.3||!bl||n<bl*1.5) return median(ok);
+  // a cycle's average, at a fractional length: the whole frames in it and a share of the next
+  const P=refineLag(r,bl), W=Math.floor(P), fr=P-W, out=[];
+  for(let i=0;i+W<n;i++){ let s=0; for(let j=0;j<W;j++) s+=a[i+j]; s+=fr*a[i+W]; out.push(s/P); }
+  return out.length? median(out) : median(ok);
+}
+function refineLag(r,L){
+  const ac=k=>{ let c=0; for(let i=0;i+k<r.length;i++) c+=r[i]*r[i+k]; return c/(r.length-k); };
+  const a=ac(L-1), b=ac(L), c=ac(L+1), den=a-2*b+c;
+  return den<0? L+clamp(0.5*(a-c)/den,-0.5,0.5) : L;
+}
 function movAvg(a,w){
   const n=a.length, out=new Array(n), half=w>>1;
   for(let i=0;i<n;i++){
@@ -4747,6 +4819,48 @@ function vibrato(resid,fsP,smoothW,winSec){
    lower note's second harmonic, far inside one 5.4 Hz bin, so there the two
    tracks are the same measurement written down twice. */
 const PART_LEASH=70;   // cents: how far from its note the partner is followed (trackPartner)
+/* A voice of a pair read from its own partials. The time-domain tracker follows the period two strings repeat at
+   together, which lies between them: on thirds and sixths it read the voice it followed 10-25 cents toward the
+   other (2026-12-09, cello tones at known pitches). Here each of the voice's first six partials is found near where
+   it should be - left out where one of the other voice's partials lies within 45 cents of it, as it cannot then be
+   told apart - its place between bins read from the logarithm of the magnitudes (a Hann window's peak is nearly a
+   parabola there), divided down, and the partials averaged by strength. NaN where none stands clear (the upper
+   note of an octave: every partial shared). Cents against fT. */
+const PAIR_HARM=6, PAIR_SHARE=45, PAIR_WIN=40;
+var PAIR_OWN=true, PAIR_SEC=true, NOTE_PART=true;
+/* A single note's spectrum about sample c: 186 ms under 130 Hz, 93 ms above. The pair search's 371 ms keeps two
+   voices apart, but a vibrato sweeps across a high note's partials within it and its peaks fall on the sidebands
+   (26 cents off on E5 and G#5 with a 30-cent vibrato, 2026-12-09); one voice has no neighbour to keep apart from. */
+const NSPEC={};
+var NSPEC_F=[130,260];
+// the window by pitch, and no longer than 80% of the note (dur, s): 0 where even 93 ms is longer
+function noteSpecN(f,dur){ let N= f<NSPEC_F[0]? 8192 : f<NSPEC_F[1]? 4096 : 2048; if(dur!=null) while(N>2048&&N/SR>0.8*dur) N>>=1; return dur!=null&&N/SR>0.8*dur? 0 : N; }
+function noteSpec(x,c,f,dur){
+  const N=noteSpecN(f,dur);
+  let B=NSPEC[N]; if(!B) B=NSPEC[N]={fft:new FFT(N),re:new Float64Array(N),im:new Float64Array(N),hann:Float64Array.from({length:N},(_,j)=>0.5-0.5*Math.cos(2*Math.PI*j/N)),mag:new Float64Array(N/2)};
+  const {fft,re,im,hann,mag}=B, s0=Math.round(c-N/2);
+  for(let j=0;j<N;j++){ const q=s0+j; re[j]= q>=0&&q<x.length? x[q]*hann[j] : 0; im[j]=0; }
+  fft.forward(re,im);
+  for(let b=0;b<N/2;b++) mag[b]=Math.hypot(re[b],im[b]);
+  return {mag,half:N/2,binHz:SR/N};
+}
+function pairVoice(mag,half,binHz,f,fo,fT){
+  let sw=0, sc=0;
+  for(let h=1;h<=PAIR_HARM;h++){
+    const fh=h*f; if(fh>=binHz*(half-3)) break;
+    let shared=false;
+    if(fo>0) for(let k=1;k*fo<fh*1.06;k++) if(Math.abs(1200*Math.log2(k*fo/fh))<PAIR_SHARE){ shared=true; break; }
+    if(shared) continue;
+    const w=Math.max(fh*(Math.pow(2,PAIR_WIN/1200)-1),2.5*binHz);
+    const lo=Math.max(1,Math.floor((fh-w)/binHz)), hi=Math.min(half-2,Math.ceil((fh+w)/binHz));
+    let b=-1, bm=0; for(let k=lo;k<=hi;k++) if(mag[k]>bm){ bm=mag[k]; b=k; }
+    if(b<=lo||b>=hi||!(bm>0)) continue;
+    const a=Math.log(mag[b-1]+1e-20), c=Math.log(bm), d=Math.log(mag[b+1]+1e-20), den=a-2*c+d;
+    const off= den<0? clamp(0.5*(a-d)/den,-1,1) : 0;
+    sw+=bm; sc+=bm*1200*Math.log2((b+off)*binHz/h/fT);
+  }
+  return sw>0? sc/sw : NaN;
+}
 function trackPartner(nt,x,frames,fft,re,im,hann,aref){
   const N=NFFT_DS, half=N/2, binHz=SR/N;
   const fTgt=aref*Math.pow(2,(nt.second.midi-69)/12);
@@ -4789,23 +4903,36 @@ function trackPartner(nt,x,frames,fft,re,im,hann,aref){
     return Math.sqrt(p);
   };
 
+  // the voice the tracker followed, read from its own partials too (pairVoice), and the partner's the same way
+  const fOwnT=aref*Math.pow(2,(nt.target-69)/12);
+  let eOwn=fOwnT*Math.pow(2,(isFinite(nt.cents)? clamp(nt.cents,-60,60) : 0)/1200);
+  const ownH=[], secH=[];
   for(const j of nt.idx){
     specAt(x,j*HOP+WIN/2,fft,re,im,hann,mag);
 
     const q=pick(expect,loF,hiF);
     if(q&&q.a>2e-5&&q.f>=loF&&q.f<=hiF){ expect=q.f; cents.push(1200*Math.log2(q.f/fTgt)); }
     else cents.push(NaN);
+    const co=pairVoice(mag,half,binHz,eOwn,expect,fOwnT);
+    if(isFinite(co)&&Math.abs(co)<=PART_LEASH){ ownH.push(co); eOwn=fOwnT*Math.pow(2,co/1200); } else ownH.push(NaN);
+    const cs=pairVoice(mag,half,binHz,expect,eOwn,fTgt);
+    secH.push(isFinite(cs)&&Math.abs(cs)<=PART_LEASH? cs : NaN);
     secDb.push(dbOf(seriesRms(expect)));
     const f1=frames[j].f0;
     ownDb.push(f1>0? dbOf(seriesRms(f1)) : NaN);
   }
+  const cut= cents.length>=7? Math.floor(cents.length*0.15) : 0;
+  const mid=a=>a.slice(cut,a.length-cut).filter(isFinite), fsP=SR/HOP;
+  // the voice the tracker followed: its own partials' reading where most of the note has one
+  const oc=mid(ownH);
+  if(PAIR_OWN&&oc.length>=Math.max(3,0.4*(cents.length-2*cut))){ if(nt.cYin==null) nt.cYin=nt.cents; nt.cents=noteCentre(ownH.slice(cut,ownH.length-cut),fsP); }
+  if(PAIR_SEC){ const sc=mid(secH); if(sc.length>=Math.max(3,0.4*(cents.length-2*cut))) for(let i=0;i<cents.length;i++) cents[i]=secH[i]; }
   nt.secCents=cents; nt.secDb=secDb; nt.ownDb=ownDb;
 
-  const cut= cents.length>=7? Math.floor(cents.length*0.15) : 0;
-  const core=cents.slice(cut,cents.length-cut).filter(isFinite);
+  const core=mid(cents);
   const sec=nt.second;
   if(core.length){
-    sec.cents=median(core);
+    sec.cents=noteCentre(cents.slice(cut,cents.length-cut),fsP);
     const sm=movAvg(core,nt.wSm||23);
     const third=Math.max(1,Math.floor(sm.length/3));
     sec.drift= sm.length>=6? median(sm.slice(-third))-median(sm.slice(0,third)) : NaN;
@@ -6130,6 +6257,10 @@ function keyOff(midi,K){
   const pc=((Math.round(midi)%12)+12)%12;
   return PYTH_5*(fifthPos(pc,K)-fifthPos(K.pc,K));
 }
+// the piano's reading of a note keyApply may have read against its key: copied into a new note, that is what goes
+// (the faint notes are read against the key where they are, and copied as they stood, their copies were read against
+// it again - 2026-12-09: up to 6 cents off on the Record staff)
+function pianoC(o){ return o.c0!=null&&o.cents===o.cK? o.c0 : o.cents; }
 // a note's cents against its key (n.cents), kept with the piano's (n.c0); read again, never twice
 function keyApply(n,K){
   if(!n) return;
@@ -8941,12 +9072,22 @@ function lscTrack(t,voiced,midi){
   n.t1=t;
   if(isFinite(c)) n.cs.push(c);
   if(isFinite(c2)) n.cs2.push(c2);
-  n.cents= n.cs.length? mean(n.cs) : NaN;
-  if(n.second) n.second.cents= n.cs2.length? mean(n.cs2) : NaN;
+  lscCents(n,false);
+}
+/* A faint note's cents: past its first 80 ms (the bow's attack), the centre its vibrato swings about (noteCentre),
+   worked out a few times a second and at its end. The mean of every reading it had was up to 13 cents off on cello
+   tones at known pitches, mostly with a vibrato (2026-12-09). */
+const LSC_ATT=4;
+function lscCents(n,fin){
+  const one=a=>{ if(!a.length) return NaN; if(a.length<LSC_ATT*2+3) return median(a);
+    return fin||a.length%12===0||!isFinite(n.cents)? noteCentre(a.slice(LSC_ATT),LV_HZ) : NaN; };
+  const c=one(n.cs); if(isFinite(c)||!n.cs.length) n.cents= n.cs.length? c : NaN;
+  if(n.second){ const c2=one(n.cs2); if(isFinite(c2)||!n.cs2.length) n.second.cents= n.cs2.length? c2 : NaN; }
 }
 function lscEnd(){
   const L=LV.lsc, n=L.cur;
   L.cur=null; L.gap=0;
+  if(n) lscCents(n,true);
   if(n&&n.t1-n.t0>=LSC_MIN){ L.done.push(n); if(L.done.length>400) L.done.shift(); }
 }
 function lscNotes(){
@@ -14048,7 +14189,7 @@ function lvStaffDraw(N){
     for(const n of LV.lsc.done){
       if(n.t0<(LVS.bgEnd||0)-0.02||n.lvsTaken) continue;
       n.lvsTaken=true;
-      LVS.bg.push({target:n.target,cents:n.cents,t0:n.t0,t1:n.t1,second:n.second? {midi:n.second.midi,cents:n.second.cents} : null,key:n.key+"@"+n.t0.toFixed(2),lsc:true});
+      LVS.bg.push({target:n.target,cents:pianoC(n),t0:n.t0,t1:n.t1,second:n.second? {midi:n.second.midi,cents:pianoC(n.second)} : null,key:n.key+"@"+n.t0.toFixed(2),lsc:true});
       LVS.bgEnd=Math.max(LVS.bgEnd||0,n.t1); added++;
     }
     if(added) LVS.bgRev++;
@@ -14812,14 +14953,73 @@ function lvBgCents(x,t,f){
 }
 let LVBG_BUSY=false, LVBG_AGAIN=null;
 // cents: the tracker's frames on the note (its middle 70%), else the trained model's, else the sound's partials
+// lvBgCentsOf.src says where the last reading came from: "yin" (the tracker's frames, settled past the note),
+// "yin0" (there but not yet settled), else "sf" or "x" - all but "yin" are read again by a later pass once the frames have reached the note (lvBgPass)
+const LVBG_FINAL=6;
+/* A settled note re-read from its partials once its frames are final (pairVoice, as Analyze reads one): the tracker's
+   frames had settled notes within 3-4 cents, the partials within 1-2 (2026-12-09, cello tones at known pitches).
+   Done while the page is idle, a spectrum at a time, so the pitch ruler never waits on it: up to 1.2 s from the
+   middle of the note, every second frame (a vibrato still read four times a cycle). */
+var LV_PART=true;
+const LVPQ={q:[],busy:false};
+function lvPartQueue(n,x,aref){
+  if(!LV_PART||!x||n.lsc||n.second||n.cP) return;
+  n.cP=1; LVPQ.q.push({n,x,aref,lv:LV,g:null});
+  if(!LVPQ.busy){ LVPQ.busy=true; lvPartNext(); }
+}
+function lvPartNext(){ (window.requestIdleCallback||(f=>setTimeout(()=>f({timeRemaining:()=>8,didTimeout:false}),60)))(lvPartRun,{timeout:2000}); }
+function* lvPartJob(j){
+  const {n,x,aref}=j, d=n.t1-n.t0, mid=(n.t0+n.t1)/2, half=Math.min(0.6,0.35*d);
+  const fT=aref*Math.pow(2,(n.target-69)/12), st=2*HOP, pc=[];
+  if(d<BP_CTR_MIN||!noteSpecN(fT,d)) return NaN;
+  let e=fT*Math.pow(2,clamp(isFinite(n.cents)? n.cents : 0,-60,60)/1200);
+  for(let c=Math.round((mid-half)*SR);c<=(mid+half)*SR;c+=st){
+    if(c-4096<0||c+4096>x.length){ pc.push(NaN); continue; }
+    const so=noteSpec(x,c,e,d), v=pairVoice(so.mag,so.half,so.binHz,e,0,fT);
+    if(isFinite(v)&&Math.abs(v-(isFinite(n.cents)? n.cents : 0))<=PART_LEASH){ pc.push(v); e=fT*Math.pow(2,v/1200); } else pc.push(NaN);
+    yield;
+  }
+  return pc.filter(isFinite).length>=Math.max(3,pc.length*0.5)? noteCentre(pc,SR/st) : NaN;
+}
+function lvPartRun(dl){
+  while(LVPQ.q.length&&(dl.timeRemaining()>3||dl.didTimeout)){
+    const j=LVPQ.q[0];
+    if(j.lv!==LV){ LVPQ.q.shift(); continue; }
+    if(!j.g) j.g=lvPartJob(j);
+    let r=j.g.next(), k=0;
+    while(!r.done&&(dl.timeRemaining()>3||(dl.didTimeout&&++k<4))) r=j.g.next();
+    if(!r.done) break;
+    LVPQ.q.shift();
+    if(isFinite(r.value)&&LVS.bg.includes(j.n)){ j.n.cents=r.value; j.n.cSrc="part"; LVS.bgRev++; }
+    if(dl.didTimeout) break;
+  }
+  if(LVPQ.q.length) lvPartNext(); else LVPQ.busy=false;
+}
 function lvBgCentsOf(t0,t1,m,midi,voiced,ft,c){
-  const ks=[]; for(let k=Math.max(0,Math.ceil((t0*SR-WIN/2)/HOP));k<midi.length&&ft(k)<t1;k++) ks.push(k);
-  const cut=Math.floor(ks.length*0.15), core= ks.length>=7? ks.slice(cut,ks.length-cut) : ks, cs=[];
-  for(const k of core) if(voiced[k]&&isFinite(midi[k])&&Math.abs(midi[k]-m)<0.5) cs.push((midi[k]-m)*100);
-  if(!cs.length) for(let j=Math.ceil(t0/0.016);j<t1/0.016&&j<c.G.hz.length;j++){
+  const ks=[]; for(let k=Math.max(0,Math.ceil((t0*SR-WIN/2)/HOP));ft(k)<t1;k++) ks.push(k);
+  const cut=Math.floor(ks.length*0.15), core= ks.length>=7? ks.slice(cut,ks.length-cut) : ks;
+  lvBgCentsOf.src=null;
+  // the tracker's frames once they reach past the note's middle: those within 0.9 of the note, then those within
+  // half a semitone of their own median - a note well off its semitone, or a wide vibrato, is still the note - and
+  // the centre its vibrato swings about (noteCentre). Till then the trained model's 16 ms pitch, coarse (2026-12-09:
+  // written so at once and never read again, settled notes played in tune were up to 10 cents off).
+  if(core.length&&core[core.length-1]<midi.length){
+    const near=core.filter(k=>voiced[k]&&isFinite(midi[k])&&Math.abs(midi[k]-m)<0.9);
+    if(near.length>=Math.max(2,core.length*0.3)){
+      const ctr=median(near.map(k=>midi[k]));
+      const v=core.map(k=>voiced[k]&&isFinite(midi[k])&&Math.abs(midi[k]-ctr)<=0.5? (midi[k]-m)*100 : NaN);
+      // read again by later passes till the frames reach LVBG_FINAL s past the note: they are put right for some
+      // seconds as more comes (2026-12-09: read once, notes played in tune were up to 12 cents off on the staff and
+      // in the totals; their frames 10 s on had them within 2)
+      lvBgCentsOf.src= ft(midi.length-1)>t1+LVBG_FINAL? "yin" : "yin0"; return noteCentre(v,SR/HOP);
+    }
+  }
+  const cs=[];
+  for(let j=Math.ceil(t0/0.016);j<t1/0.016&&j<c.G.hz.length;j++){
     if(!(c.G.conf[j]>=0.5&&c.G.hz[j]>0)) continue;
-    const d=1200*Math.log2(c.G.hz[j]/(c.aref*Math.pow(2,(m-69)/12))); if(Math.abs(d)<50) cs.push(d); }
-  if(!cs.length&&c.x){ const d=lvBgCents(c.x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); if(isFinite(d)) cs.push(d); }
+    const d=1200*Math.log2(c.G.hz[j]/(c.aref*Math.pow(2,(m-69)/12))); if(Math.abs(d)<90) cs.push(d); }
+  if(cs.length) lvBgCentsOf.src="sf";
+  if(!cs.length&&c.x){ const d=lvBgCents(c.x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); if(isFinite(d)){ cs.push(d); lvBgCentsOf.src="x"; } }
   return cs.length? median(cs) : NaN;
 }
 /* The notes written so far matched as Analyze matches a take (xMatch, xFix): a note read at the wrong pitch where
@@ -14846,7 +15046,7 @@ async function lvMatch(c,midi,voiced,ft){
     if(LVS.del.some(d=>ov(q,d)>=0.5*Math.max(q.t1-q.t0,d.t1-d.t0))) continue;      // struck by hand
     if(!q.src&&q.t1-q.t0<0.1) continue;   // put in for a skipped note but no time to have been played: a C#2 0.06 s long between two bows of an Eb2
     let n=q.src;
-    if(!n||q.midi!==n.target) n={target:q.midi,cents:lvBgCentsOf(q.t0,q.t1,q.midi,midi,voiced,ft,c),t0:q.t0,t1:q.t1,second:null,key:q.midi+"@"+q.t0.toFixed(2)+"x"};
+    if(!n||q.midi!==n.target) n={target:q.midi,cents:lvBgCentsOf(q.t0,q.t1,q.midi,midi,voiced,ft,c),cSrc:lvBgCentsOf.src,t0:q.t0,t1:q.t1,second:null,key:q.midi+"@"+q.t0.toFixed(2)+"x"};
     n.xi=q.xi||null;
     F.push(n);
   }
@@ -15048,7 +15248,7 @@ function lvProv(){
     if(t0<from){
       if(!now&&n.t1<=from+0.05) return;
       if(cover(t0,from)>=0.5*(from-t0)){ if(!now&&n.t1-from<LSC_REST) return; t0=from; } }
-    const p={target:n.target,cents:n.cents,t0,t1:n.t1,second:n.second? {midi:n.second.midi,cents:n.second.cents} : null,key:"p"+n.key+"@"+n.t0.toFixed(2),prov:true};
+    const p={target:n.target,cents:pianoC(n),t0,t1:n.t1,second:n.second? {midi:n.second.midi,cents:pianoC(n.second)} : null,key:"p"+n.key+"@"+n.t0.toFixed(2),prov:true};
     if((sp&&sp.length)&&vcSaid(p,sp)) return;   // spoken to Sonoscope: not notes
     out.push(p);
   };
@@ -15100,11 +15300,11 @@ async function lvBgNM(midi,voiced,upTo,ft,c,L){
     if(t1>settle){
       // paused: nothing more comes, so a note held up to the pause is written as it stands (it stayed faint and
       // apart from the rest until recording again)
-      if(LV&&LV.paused&&t0<settle){ t1=Math.min(t1,upTo); N.push({target:q.midi,cents:lvBgCentsOf(t0,t1,q.midi,midi,voiced,ft,c),t0,t1,second:null,key:q.midi+"@"+t0.toFixed(2),...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))}); end=Math.max(end,t1); continue; }
+      if(LV&&LV.paused&&t0<settle){ t1=Math.min(t1,upTo); N.push({target:q.midi,cents:lvBgCentsOf(t0,t1,q.midi,midi,voiced,ft,c),cSrc:lvBgCentsOf.src,t0,t1,second:null,key:q.midi+"@"+t0.toFixed(2),...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))}); end=Math.max(end,t1); continue; }
       // a note held longer than the window can see the end of: written as it stands, cut where the window ends
       if(!N.length&&r1-r0>=LVBG_NR&&t0<=done+0.05&&settle-t0>0.2){ t1=settle; last=true; }
       else{ end=Math.min(end,t0); break; } } // not settled: from here next time
-    N.push({target:q.midi,cents:lvBgCentsOf(t0,t1,q.midi,midi,voiced,ft,c),t0,t1,second:null,key:q.midi+"@"+t0.toFixed(2),...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});   // moving the whole way: part of a slide (glideOut)
+    N.push({target:q.midi,cents:lvBgCentsOf(t0,t1,q.midi,midi,voiced,ft,c),cSrc:lvBgCentsOf.src,t0,t1,second:null,key:q.midi+"@"+t0.toFixed(2),...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});   // moving the whole way: part of a slide (glideOut)
     if(last){ end=t1; break; }
   }
   LVS.bg.push(...N);
@@ -25726,7 +25926,7 @@ async function lvBgAmtRun(P,L,end,pz){
   // none, and put in by a later pass; read from the sound itself only paused. Read from the sound at once, as they
   // were, they cost up to 24 ms a note on the page and the pitch ruler stuttered (2026-12-07).
   const cq= pz? c : {...c,x:null};
-  const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,cq),t0,t1,second:null,key:m+"@"+t0.toFixed(2),
+  const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,cq),cSrc:lvBgCentsOf.src,t0,t1,second:null,key:m+"@"+t0.toFixed(2),
     ...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});   // moving the whole way: part of a slide (glideOut)
   // settled: ending a few frames short of the settled readings (a note's end is read from the frames either side)
   const settle= tail? end-0.02 : (f0+fin)*fs-4*fs, N=[];
@@ -25749,10 +25949,11 @@ async function lvBgAmtRun(P,L,end,pz){
   const pairs=LVS.bg.filter(n=>n.lsc&&n.second&&n.t1>done);
   const M=N.filter(q=>!pairs.some(n=>ov(q,n)>0.5*(q.t1-q.t0)));
   LVS.bg.push(...M); if(LVS.bg.length!==was||M.length) LVS.bg.sort((a,b)=>a.t0-b.t0);
+  for(const n of M) if(n.cSrc==="yin") lvPartQueue(n,c.x,c.aref);
   LVS.amtEnd=upto;
   LVS.bgEnd=LVS.bg.reduce((e,n)=>n.lsc? Math.max(e,n.t1) : e,upto);   // the live view's notes not yet read past
   let filled=0;   // cents the trackers had not reached when written
-  for(const n of LVS.bg) if(!n.lsc&&!isFinite(n.cents)){ const v=lvBgCentsOf(n.t0,n.t1,n.target,midi,voiced,ft,cq); if(isFinite(v)){ n.cents=v; filled++; } }
+  for(const n of LVS.bg) if(!n.lsc&&(!isFinite(n.cents)||(n.cSrc!=="yin"&&n.cSrc!=="part"))){ const v=lvBgCentsOf(n.t0,n.t1,n.target,midi,voiced,ft,cq); if(isFinite(v)&&(/^yin/.test(lvBgCentsOf.src)||!isFinite(n.cents))){ n.cents=v; n.cSrc=lvBgCentsOf.src; filled++; if(n.cSrc==="yin") lvPartQueue(n,c.x,c.aref); } }
   const changed= M.length||LVS.bg.length!==was+M.length;
   if(changed||filled) LVS.bgRev++;
   if(changed&&F) await lvMatch(cq,midi,voiced,ft);
