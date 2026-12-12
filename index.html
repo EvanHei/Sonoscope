@@ -4323,6 +4323,7 @@ const dsShortOf=(dur,hann)=> dur<DS_SHORT&&DS_SHORT_N<NFFT_DS? dsHann(DS_SHORT_N
    (2026-11-28: a 45 s take, 586 and 559 ms.) measureNotes runs it straight through, as before. */
 function measureNotes(...a){ const g=measureNotesG(...a); while(!g.next().done); }
 async function measureNotesA(...a){ const g=measureNotesG(...a); while(!g.next().done) await tick(); }
+var CORE_RING=12;
 function* measureNotesG(notes,midi,frames,x,fft,re,im,hann0){
   const dt=HOP/SR, fsP=SR/HOP;
   const dsOn=dsAna();
@@ -4338,7 +4339,12 @@ function* measureNotesG(notes,midi,frames,x,fft,re,im,hann0){
 
     // steady core: middle 70%
     const cut=Math.floor(idx.length*0.15);
-    const core=idx.length>=7? idx.slice(cut,idx.length-cut) : idx.slice();
+    const core0=idx.length>=7? idx.slice(cut,idx.length-cut) : idx.slice();
+    // less a string ringing on once the bow has left it, CORE_RING dB or more under the note's loudest: its pitch
+    // sags as it dies away (2026-12-11: a player's open C, the model's note running 3 s into its ring, read 4.5 cents
+    // flat - the bowed part was +1)
+    const pk=Math.max(...core0.map(j=>frames[j].db)), loud=core0.filter(j=>frames[j].db>=pk-CORE_RING);
+    const core= loud.length>=Math.max(4,core0.length*0.4)? loud : core0;
 
     // The spectrum from the middle of the note, for the second-voice search.
     const cf=core.length? core[core.length>>1] : idx[idx.length>>1];
@@ -4382,7 +4388,7 @@ function* measureNotesG(notes,midi,frames,x,fft,re,im,hann0){
     // --- loudness ---
     const dbs=idx.map(j=>frames[j].db);
     nt.peakDb=Math.max(...dbs);
-    const coreDb=core.map(j=>frames[j].db);
+    const coreDb=core0.map(j=>frames[j].db);   // the ring too: a decrescendo is in it
     nt.avgDb=median(coreDb);
     // swell: total change across the sustain, from a straight-line fit.
     // Comparing thirds understated a real crescendo by about half, because
@@ -8510,13 +8516,20 @@ const DSA_OCT_W=0.7;            // what a frame of octave counts for in that sum
 const DSA_SPAN=16;              // semitones: a wider pair (past a tenth) never splits it
 const DSA_KEEP=0.5;             // seconds a pair must hold to keep it split
 const DSA_EXIT=8;               // seconds of single notes before it goes back to one
+const DSA_RING=2;               // seconds after an open string is left that a pair with it is taken for it ringing on
 function dsAuto(voiced){
   const A=LV.dsa||(LV.dsa={on:false,fr:0,runs:[],cur:null,solo:0,seen:false});
   const f=++A.fr, P=LV.pv, k= P? P.lo+"/"+P.hi : null;
   const lowOct= !!P&&P.hi-P.lo===12&&P.lo<INSTR.open[1]&&!octProven(P.lo);   // not yet shown to be two strings
   if(!P) A.cur=null;
   else if(A.cur&&A.cur.k===k) A.cur.e=f;
-  else{ const d=P.hi-P.lo; A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
+  else{ const d=P.hi-P.lo;
+    // the open string just left, ringing on under the note now played: no bow on it, so not a double stop. On a
+    // player's open strings (2026-12-11) the D string rang a full second under the G after it - steady, so not caught
+    // as fading - and the view split: the model's notes gave way to the live view's, and stray notes stayed
+    const pn=LV.prevNote, ring= pn!=null&&INSTR.open.includes(pn)&&(P.lo===pn||P.hi===pn)&&(P.lo===LV.note||P.hi===LV.note)
+      &&LV.prevFr!=null&&f-LV.prevFr<DSA_RING*LV_HZ;
+    A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct||ring? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
   if(P&&!lowOct) for(const r of A.runs) if(r.low&&r.k===k){ r.low=false; r.w=DSA_OCT_W; }   // proven: its runs before count too
   const w0=f-DSA_WIN*LV_HZ;
   while(A.runs.length&&A.runs[0].e<w0) A.runs.shift();
@@ -9046,7 +9059,9 @@ function lscTrack(t,voiced,midi){
   if(LV.pv&&$("dsOn").checked){
     m=LV.pv.hi; m2=LV.pv.lo; key=m2+"/"+m;
     if(LV.vr){ c=LV.vr.hi; c2=LV.vr.lo; }
-  }else if(voiced&&LV.note!==null&&Math.abs(midi-LV.note)<0.72){
+  }else if(voiced&&LV.note!==null&&Math.abs(midi-LV.note)<0.72&&LV.note>=INSTR.open[0]-LSC_UNDER){
+    // not under the lowest string: an octave under the note, as the tracker reads a low string dying away
+    // (2026-12-11: a C1 after a player's open C)
     m=LV.note; key=String(m); c=(midi-m)*100;
   }
   // The frames just before, for where a new note really began: the tracker takes three frames to be sure of a new
@@ -9078,6 +9093,7 @@ function lscTrack(t,voiced,midi){
    worked out a few times a second and at its end. The mean of every reading it had was up to 13 cents off on cello
    tones at known pitches, mostly with a vibrato (2026-12-09). */
 const LSC_ATT=4;
+const LSC_UNDER=2;      // semitones under the lowest open string a faint note may be (a string tuned down)
 function lscCents(n,fin){
   const one=a=>{ if(!a.length) return NaN; if(a.length<LSC_ATT*2+3) return median(a);
     return fin||a.length%12===0||!isFinite(n.cents)? noteCentre(a.slice(LSC_ATT),LV_HZ) : NaN; };
@@ -16910,13 +16926,17 @@ function decode(P,A,T,on,fr){
         let e=r; while(e<T&&!cov[e]&&P[so+e]>=fr) e++;
         cov.fill(1,a,e);
         const m=k+MIDI0, t0=a*dt, t1=e*dt;
-        const over=out.some(n=>SUS_HARM.includes(m-n.midi)&&n.t0<=t0+0.05&&t0+0.05<n.t1);
+        // nor nearly all of it under another note begun before it: a string ringing along with the one played
+        // (2026-12-11: a player's open C read as G2 for 8 s once stopped, the G string ringing in sympathy with it).
+        // A note played over one left ringing outlasts it: the open G after the D, the D ringing on over half of it
+        const over=out.some(n=>SUS_HARM.includes(m-n.midi)&&n.t0<=t0+0.05&&t0+0.05<n.t1)
+          ||out.some(n=>n.midi!==m&&n.t0<=t0-SUS_AFTER&&Math.min(n.t1,t1)-t0>=SUS_WITH*(t1-t0));   // not a double stop's two notes, begun together
         const lead= t1-t0<SUS_LEAD&&out.some(n=>n.midi===m&&n.t0-t1>=0&&n.t0-t1<SUS_LEAD_GAP);
         if(!over&&!lead){ let amp=0; for(let u=a;u<e;u++) amp+=A[k*T+u]; add.push({t0,t1,midi:m,amp:amp/Math.max(1,e-a),on:0}); } }
       t=r; } }
   out.push(...add);
   return out.sort((a,b)=>a.t0-b.t0||a.midi-b.midi); }
-const SUS_ON=0.5, SUS_DUR=0.3, SUS_GAP=0.1, SUS_HARM=[12,19,24,28,31], SUS_LEAD=1.0, SUS_LEAD_GAP=0.6;
+const SUS_ON=0.5, SUS_DUR=0.3, SUS_GAP=0.1, SUS_HARM=[12,19,24,28,31], SUS_LEAD=1.0, SUS_LEAD_GAP=0.6, SUS_WITH=0.8, SUS_AFTER=0.2;
 
 async function amtTake(tf,txt,x,sr,o={}){
   const K=unpack(txt), x16=resample(x,sr), C=await curves(tf,K,x16,o);
