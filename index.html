@@ -6480,38 +6480,36 @@ $("instr").onchange=()=>{
   lscDraw(true);
 };
 
-/* Debug capture: Ctrl+Shift+D saves what the live view saw and decided, frame
-   by frame, for the last take - for tuning the detection on real playing.
-   Once the take is over it also carries the recording itself, as the browser
-   encoded it, so the analysis can be run again on the same audio after a
-   change; and, if the take was analysed, the notes that came out of it, as
-   the notes CSV has them. */
-const blobB64=b=>new Promise((ok,no)=>{
-  const r=new FileReader();
-  r.onload=()=>ok(String(r.result).split(",")[1]||"");
-  r.onerror=()=>no(r.error);
-  r.readAsDataURL(b);
-});
-document.addEventListener("keydown",async e=>{
-  if(!(e.ctrlKey||e.metaKey)||!e.shiftKey||(e.key!=="D"&&e.key!=="d")) return;
+/* What the live view saw and decided, frame by frame, for the take - for tuning the detection on real playing. Export
+   puts it in the saved take with the recording (the take's "snsc" chunk, as debug): the settings it was read with, each
+   frame's readings (LV.log), the metronome's clicks, every note the Record staff showed - faint or filled, and from
+   when to when in the take - and, if the take was analysed, the notes as the notes CSV has them. (It was a separate
+   file, Ctrl+Shift+D, until 2026-12-12.) */
+function takeDebug(){
   const log= LV&&LV.log? LV.log : S.liveLog;
-  e.preventDefault();
-  if(!log||!log.length){ say("No live take to save a debug log from yet."); return; }
+  if(!log||!log.length) return null;
   const meta={instrument:INSTR.name, instrAuto:IA.on? {last:IA.last, take:S.instrAuto||null} : null, aref:S.arefLive(), doubleStops: LV? $("dsOn").checked : dsAna(), dsMode:DS_MODE,
     sampleRate: LV? LV.sr : S.liveLogSr, window: LV? LV.dsN : S.liveLogN, frameRate:LV_HZ};
   const out={meta,frames:log};
-  if(!LV&&S.liveClicks) out.clicks=S.liveClicks;
-  if(!LV&&S.liveBlob){
-    try{ out.audio={type:S.liveBlob.type, base64:await blobB64(S.liveBlob)}; }
-    catch(err){ say("The debug log was saved without the recording. "+err.message,true); }
-  }
+  const clicks= LV? LV.clicks : S.liveClicks;
+  if(clicks&&clicks.length) out.clicks=clicks;
+  const seen= LV? LV.seen : S.liveSeen;
+  if(seen&&seen.size) out.staff=[...seen.values()];
   if(!LV&&S.notes&&S.notesLog===log) out.analysis={aref:S.aref, notesCsv:notesCsv()};
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:"application/json"}));
-  a.download="sonoscope-debug-"+takeStamp().file+".json";
-  a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-});
+  return out;
+}
+/* Each note the Record staff shows, for takeDebug: faint ("dim") or filled ("fill"), its pitch and pair note, its
+   start and end in the take, and the take's time it was first and last on the staff. */
+const SEEN_MAX=6000;
+function lvSeen(settled,prov){
+  if(!LV) return;
+  const M=LV.seen||(LV.seen=new Map()), t=+(LV.tNow||0).toFixed(2);
+  const put=(kind,n)=>{ const k=kind+"|"+n.target+"|"+(n.second? n.second.midi : "")+"|"+Math.round(n.t0*5), o=M.get(k);
+    if(o){ o.last=t; o.t1=+n.t1.toFixed(2); if(isFinite(n.cents)) o.c=+n.cents.toFixed(1); }
+    else if(M.size<SEEN_MAX) M.set(k,{kind,m:n.target,s:n.second? n.second.midi : null,t0:+n.t0.toFixed(2),t1:+n.t1.toFixed(2),c:isFinite(n.cents)? +n.cents.toFixed(1) : null,first:t,last:t}); };
+  for(const n of settled) put("fill",n);
+  for(const n of prov) put("dim",n);
+}
 /* Double stops on, the Record tab shows a second trace and rail under the
    first: upper note above, lower note below. */
 /* Turning double stops on or off - by hand, or by itself when a pair is
@@ -7547,11 +7545,15 @@ drBuild();
    (no fit) starts afresh. */
 const VIB_SHOW_T=0.3;
 const VIB0="0.0 Hz", DEP0="0 \u00A2";   // no vibrato: 0, not a dash
+const VIB_HOLD=1.5;   // s the last vibrato reading stays up while a new note's is not in yet
 function vibShow(sfx,v){
   const S=LV.vibShow||(LV.vibShow={}), now=performance.now()/1000;
   let p=S[sfx];
   if(!v){
-    if(p!==null){ S[sfx]=null; $("lvVib"+sfx).textContent=VIB0; $("lvDep"+sfx).textContent=DEP0; }   // none heard: 0
+    // none heard: 0 - but not for the first moments of a new note, whose reading starts afresh and has none for 0.6 s
+    // (2026-12-12: with a vibrato, every change of note set both to 0 for a moment, as if nothing were played)
+    if(p&&now-p.t<VIB_HOLD) return;
+    if(p!==null){ S[sfx]=null; $("lvVib"+sfx).textContent=VIB0; $("lvDep"+sfx).textContent=DEP0; }
     return;
   }
   if(!p) p=S[sfx]={r:v.rate,d:v.depth,t:now,sr:NaN,sd:NaN};
@@ -8516,6 +8518,7 @@ const DSA_OCT_W=0.7;            // what a frame of octave counts for in that sum
 const DSA_SPAN=16;              // semitones: a wider pair (past a tenth) never splits it
 const DSA_KEEP=0.5;             // seconds a pair must hold to keep it split
 const DSA_EXIT=8;               // seconds of single notes before it goes back to one
+const DSA_START=0.6;           // seconds into a note a pair may first be heard and still count as bowed with it
 const DSA_RING=2;               // seconds after an open string is left that a pair with it is taken for it ringing on
 function dsAuto(voiced){
   const A=LV.dsa||(LV.dsa={on:false,fr:0,runs:[],cur:null,solo:0,seen:false});
@@ -8529,7 +8532,14 @@ function dsAuto(voiced){
     // as fading - and the view split: the model's notes gave way to the live view's, and stray notes stayed
     const pn=LV.prevNote, ring= pn!=null&&INSTR.open.includes(pn)&&(P.lo===pn||P.hi===pn)&&(P.lo===LV.note||P.hi===LV.note)
       &&LV.prevFr!=null&&f-LV.prevFr<DSA_RING*LV_HZ;
-    A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct||ring? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
+    // and only a pair that comes with a note's start, both strings bowed at once: one heard under a note already
+    // sounding a while is a string ringing under it - the D still ringing as the G came in, with the tracker still on
+    // the D (2026-12-12: the same player's open strings split the view at 12 s, then and before Sonoscope's own model,
+    // D3+G2 and Eb3+G2 written for a G). Nor one whose other note is the note just left, ringing on.
+    const other= P.lo===LV.note? P.hi : P.hi===LV.note? P.lo : null;
+    const late= other===null||LV.noteT0==null||(LV.tNow||0)-LV.noteT0>DSA_START
+      ||pn!=null&&other===pn&&LV.prevFr!=null&&f-LV.prevFr<DSA_RING*LV_HZ;
+    A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct||ring||late? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
   if(P&&!lowOct) for(const r of A.runs) if(r.low&&r.k===k){ r.low=false; r.w=DSA_OCT_W; }   // proven: its runs before count too
   const w0=f-DSA_WIN*LV_HZ;
   while(A.runs.length&&A.runs[0].e<w0) A.runs.shift();
@@ -9167,7 +9177,7 @@ async function takeAudio(L,blob){
 async function anaRun(L,blob){
   if(!blob.size){ say("Nothing was recorded.",true); return; }
   // what the take's analysis reads of the live view (see stopLive)
-  S.liveLog=L.log; S.liveLogSr=L.sr; S.liveLogN=L.dsN; S.liveBlob=blob;
+  S.liveLog=L.log; S.liveLogSr=L.sr; S.liveLogN=L.dsN; S.liveBlob=blob; S.liveSeen=L.seen;
   S.liveClicks= L.clicks.length? {t0:L.acT0, pause:L.acPause, list:L.clicks} : null;
   // the analysis as it stood, for the results page should this one be cancelled
   const was={...S};
@@ -9215,7 +9225,7 @@ function stopLive(analyzeIt,keepBlob){
   sfStop();
   try{ src.disconnect(); }catch(err){}        // the mic itself stays open for the next take
   // kept for the debug capture until the next take replaces it
-  S.liveLog=LV.log; S.liveLogSr=LV.sr; S.liveLogN=LV.dsN; if(!keepBlob) S.liveBlob=null;
+  S.liveLog=LV.log; S.liveLogSr=LV.sr; S.liveLogN=LV.dsN; S.liveSeen=LV.seen; if(!keepBlob) S.liveBlob=null;
   S.liveClicks= LV.clicks.length? {t0:LV.acT0, pause:LV.acPause, list:LV.clicks} : null;
   // whether the take split: its analysis looks for pairs if so
   S.dsSeen=!!(LV.dsa&&LV.dsa.seen);
@@ -10096,6 +10106,7 @@ $("tkSave").onclick=()=>{
   const del=((S.liveDel&&S.liveDel.list)||[]).concat((S.undo||[]).map(u=>({t0:u.n.t0,t1:u.n.t1})));
   const meta={app:"Sonoscope",v:1,name:S.name||"",pauses:(S.pauses||[]).filter(p=>p>0&&p<(S.dur||0)-0.3),del};
   if(LV&&LV.hall&&LV.hall.length) meta.hall=hallPack(LV.hall.filter(h=>h.t<=(S.dur||Infinity)+0.05));   // the ruler as it was
+  const dbg=takeDebug(); if(dbg) meta.debug=dbg;   // what the live view saw and decided (takeDebug)
   const a=document.createElement("a");
   a.href=URL.createObjectURL(takeWav(S.buf,meta));
   a.download="sonoscope-take-"+(S.stamp||takeStamp().file)+".wav";
@@ -14213,6 +14224,7 @@ function lvStaffDraw(N){
   // the settled notes - the background analysis's (lvBgNotes), or the live view's finished ones - and after them,
   // faint, what the live view has heard since (lvProv), until the analysis settles that stretch too
   const settled=lvDrawn(), prov=lvProv();
+  lvSeen(settled,prov);
   N=settled.concat(prov).map((n,i)=>Object.assign(n,{i}));
   const cur=settled.length? settled[settled.length-1] : null;
   const sig=[Wp,LVS.bgRev,(LV&&LV.pauses||[]).length,LV&&LV.paused?1:0,N.length,N.slice(-4).map(n=>n.key).join(","),cur? Math.round(cur.cents/2) : "",cur&&cur.second? Math.round(cur.second.cents/2) : "",prov.map(n=>n.key).join(","),
@@ -14405,7 +14417,7 @@ async function pzaStart(L,buf){
   if(L.paused){ await pzaLiveSettle(L,buf); if(tok!==PZA.tok||PZA.run||PZA.final) return; }
   else if(!pzaLiveDue(L,buf)) return;
   const tRun=performance.now(), recRun=!L.paused;
-  S.liveLog=L.log; S.liveLogSr=L.sr; S.liveLogN=L.dsN; S.dsSeen=!!(L.dsa&&L.dsa.seen);
+  S.liveLog=L.log; S.liveLogSr=L.sr; S.liveLogN=L.dsN; S.liveSeen=L.seen; S.dsSeen=!!(L.dsa&&L.dsa.seen);
   S.liveClicks= L.clicks.length? {t0:L.acT0, pause:L.acPause, list:L.clicks} : null;
   S.liveDel={buf,list:LVS.del||[]};   // the list itself: notes struck while it is read count too (liveStrike)
   S.pauses=(L.pauses||[]).slice(0,L.paused? -1 : undefined);   // paused: the last is this pause, the take's end
