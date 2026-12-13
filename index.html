@@ -941,6 +941,9 @@ canvas{display:block;width:100%}
   #vMain.rail-full.rail-stage>.split>.rail>*,#vMain.rail-full.rail-stage .rctl{animation:railIn .45s ease-out}
   #vMain.rail-stage:not(.rail-full)>.split>.rail>*,#vMain.rail-stage:not(.rail-full) .rctl{animation:railOut .45s ease-in forwards}
   #vMain.rail-swap>.split>.rail>*,#vMain.rail-swap .rctl{animation:railIn .5s ease-out}
+  /* the ruler with them, at the right of the clock, the buttons and the readings (stageRuler places it) */
+  #vMain.rail-stage .lvsl.stage{position:fixed;z-index:2;width:calc(40px + 37px*var(--fs));flex:none;animation:railIn .45s ease-out}
+  #vMain:not(.rail-stage) .lvsl.stage{display:none}
   /* No rule between the trace and the readings - the gutter with the
      arrowhead in it parts them. --hdh is the header's height, set from it. */
   #vMain{position:relative}
@@ -4330,7 +4333,7 @@ function scaleClean(N){
     for(let r=i;r<=j;r++){
       const m=N[r], at=m.target+(m.cents||0)/100;
       let b=-1; for(let q=k;q<btw.length;q++) if(Math.abs(btw[q]-at)<=1.5&&(b<0||Math.abs(btw[q]-at)<Math.abs(btw[b]-at))) b=q;
-      if(b>=0){ const x=btw[b]; m.cents=(m.cents||0)+(m.target-x)*100; m.target=x; m.name=noteName(x); m.keySnap=true; k=b+1; }
+      if(b>=0){ const x=btw[b]; if(Math.abs(x-at)<=0.5){ m.cents=(m.cents||0)+(m.target-x)*100; m.target=x; m.name=noteName(x); m.keySnap=true; } k=b+1; }
       else if(m.dur<SC_DROP&&m.target>lo&&m.target<hi){ gone.add(r); const pv=r>i&&!gone.has(r-1)? N[r-1] : P; pv.t1=m.t1; pv.dur=pv.t1-pv.t0; }
     }
     i=j;
@@ -4350,7 +4353,20 @@ function scaleClean(N){
   }
   return gone.size? N.filter((_,i)=>!gone.has(i)) : N;
 }
-let KS_USE=true; const KS_MIN=30, KS_R=6;
+let KS_USE=true; const KS_MIN=50, KS_R=6;
+/* A note is named for the semitone its pitch is nearest, never shown 100 cents off one: a reading past halfway
+   (over 50 cents) is the next note's, and named so. (2026-12-12: the player's C minor scale, its quick A-flats
+   pushed onto A by the key's scale and shown -100, its B naturals +100 as B-flat.) */
+function centsNear(N){
+  let k=0;
+  const one=(o,get,set)=>{ if(!o) return; const c=pianoC(o); if(!isFinite(c)||Math.abs(c)<=50) return; const d=Math.round(c/100);
+    set(get()+d); o.cents=c-100*d; o.c0=null; o.cK=undefined; k++; };
+  for(const n of N||[]){
+    one(n,()=>n.target,v=>{ n.target=v; n.name=noteName(v); n.keySnap=false; });
+    if(n.second) one(n.second,()=>n.second.midi,v=>{ n.second.midi=v; n.second.name=noteName(v); if(n.second.f) n.second.f=S.aref*Math.pow(2,(v-69)/12); });
+  }
+  return k;
+}
 function keySnap(N){
   if(!KS_USE||!N||N.length<8) return 0;
   const kp=guessKeys(N.map(n=>({dur:n.dur,ps:[{midi:n.target}].concat(n.second? [{midi:n.second.midi}] : [])})));
@@ -4358,7 +4374,7 @@ function keySnap(N){
   const inK=(m,K)=>(K.minor? MIN : MAJ).includes((((m-K.pc)%12)+12)%12);
   let k=0;
   N.forEach((n,i)=>{
-    if(n.second||!isFinite(n.cents)||Math.abs(n.cents)<KS_MIN) return;
+    if(n.second||!isFinite(n.cents)||Math.abs(n.cents)<=KS_MIN) return;
     const K=KEYS[kp[i]], d=Math.sign(n.cents), alt=n.target+d;
     if(inK(n.target,K)||!inK(alt,K)) return;
     for(let q=Math.max(0,i-KS_R);q<=Math.min(N.length-1,i+KS_R);q++) if(q!==i&&!inK(N[q].target,K)) return;
@@ -7795,7 +7811,10 @@ document.addEventListener("keydown",e=>{
   // the trace's own space handler would otherwise toggle it straight back
   e.preventDefault(); e.stopPropagation();
   if(e.repeat) return;
-  if(curView==="vMain") toggleLive(); else if(ANA.page==="hl") hlToggle(); else pbToggle();
+  // paused, with the take so far in the player under the staff: the space plays it, as on Analyze - it had gone on
+  // recording, the speakers into the mic (2026-12-13); Record goes on with the take
+  if(curView==="vMain"){ if(LV&&LV.paused&&LVP.open&&S.buf) pbToggle(); else toggleLive(); }
+  else if(ANA.page==="hl") hlToggle(); else pbToggle();
 },true);
 // a focused button fires on the space's release, so that is held back too
 document.addEventListener("keyup",e=>{ if(spaceOurs(e)){ e.preventDefault(); e.stopPropagation(); } },true);
@@ -9235,7 +9254,7 @@ function lscDraw(){
   const sig=N.length+"|"+N.slice(-3).map(n=>n.key).join(",");
   if(LV.lsc.drawn===sig) return;
   LV.lsc.drawn=sig;
-  LV.lsc.kidx= N.length? staffModel(N)[N.length-1].key : null;
+  LV.lsc.kidx= N.length? staffModel(N,true)[N.length-1].key : null;
 }
 
 /* Analyze: the take is paused, not ended, and what has been recorded so far
@@ -10078,6 +10097,7 @@ async function analyze(buf,stay){
   if(S.liveSpeech&&S.liveSpeech.buf===buf&&S.notes&&S.liveSpeech.list.length){ S.notes=S.notes.filter(n=>!vcSaid(n,S.liveSpeech.list)); noteRenum(); }
   // a note between two semitones, in a passage plainly in one key: named as the key's (keySnap)
   if(S.notes&&!dsAna()){ const N0=S.notes; S.notes=scaleClean(N0); if(S.notes!==N0) noteRenum(); S.ksN=keySnap(S.notes); }
+  if(S.notes) S.cnN=centsNear(S.notes);
   if(S.liveDel) S.liveDel.done=0;
   liveStrike(buf);
   undoPaint();
@@ -10950,12 +10970,25 @@ function pcCorr(a,b){
   for(let i=0;i<12;i++){ const x=a[i]-ma, y=b[i]-mb; ab+=x*y; aa+=x*x; bb+=y*y; }
   return aa&&bb? ab/Math.sqrt(aa*bb) : 0;
 }
+/* How well the sound fits a key: the profile's match, less KEY_OUT for every part of it (by time) off the key's
+   scale - a minor key's with its raised seventh too, and its raised sixth with it, as a melodic or harmonic minor
+   plays them. The profile
+   alone took a melodic minor's way up (A and B natural in C minor) for F or C major, and the staff's signature
+   flickered between them (2026-12-12, the player's C minor scales). */
+const KEY_OUT=2.5, KEY_NEW=16, KEY_NEW_S=4, KEY_FIRST=8, KEY_SC=[[0,2,4,5,7,9,11],[0,2,3,5,7,8,9,10,11]];
+function keyFit(h,K){
+  // the raised sixth only with the raised seventh, as a melodic minor goes up - else the minor a step above a major
+  // key holds all of its notes (E-flat major's D as F minor's raised sixth)
+  let tot=0, out=0; const S=KEY_SC[K.minor?1:0], r6=K.minor&&!(h[(K.pc+11)%12]>0)? 9 : -1;
+  for(let i=0;i<12;i++){ tot+=h[i]; const iv=((i-K.pc)%12+12)%12; if(!S.includes(iv)||iv===r6) out+=h[i]; }
+  return pcCorr(h,K.prof)-0.015*Math.abs(K.k)-(tot? KEY_OUT*out/tot : 0);
+}
 /* One key per note. Each note scores every key on the notes around it, and a
    Viterbi pass pays a price for every change, so the key only moves when the
    music around it has really moved. Changes that leave a passage of under
    eight notes are undone, and so are changes that would not alter the
    signature. A short take gets one key for the whole of it. */
-function guessKeys(ev){
+function guessKeys(ev,live){
   const n=ev.length;
   if(!n) return [];
   const w=ev.map(e=>clamp(e.dur,0.12,1.5));
@@ -10968,17 +11001,25 @@ function guessKeys(ev){
     let bi=0,bv=-2;
     // a hair's preference for fewer accidentals, so a take too short to name
     // its key is not written in six flats
-    KEYS.forEach((K,i)=>{ const v=pcCorr(h,K.prof)-0.015*Math.abs(K.k); if(v>bv){ bv=v; bi=i; } });
+    KEYS.forEach((K,i)=>{ const v=keyFit(h,K); if(v>bv){ bv=v; bi=i; } });
     return bi;
   };
+  // Live, the first few notes are too few to tell a key by: the staff keeps no signature till KEY_FIRST, so it does
+  // not jump about (a take's first notes, its signature changing with nearly each one - 2026-12-12)
+  if(live&&n<KEY_FIRST) return new Array(n).fill(0);
   const glob=best(hist(0,n-1));
   const path=new Array(n).fill(glob);
   if(n<16) return path;
+  // Live, the newest notes have no notes after them to hold them in the key: a dozen of a scale can fit a key next
+  // to it for a moment, and the staff's signature flickered to it and back (2026-12-12). A passage is given a key of
+  // its own there once KEY_NEW of its notes, and KEY_NEW_S seconds of them, are in it (a quick scale's two dozen
+  // notes are three seconds, and a moment of G minor was read in one).
+  const RUN_MIN= live? KEY_NEW : 8;
 
   const R=7, SW=3, KN=KEYS.length;
   const sc=ev.map((_,i)=>{
     const h=hist(Math.max(0,i-R),Math.min(n-1,i+R));
-    return KEYS.map(K=>pcCorr(h,K.prof)-0.015*Math.abs(K.k));
+    return KEYS.map(K=>keyFit(h,K));
   });
   let prev=sc[0].map((v,j)=>v+(j===glob?0.3:0));
   const bp=[];
@@ -11006,7 +11047,8 @@ function guessKeys(ev){
   for(;;){
     const r=runs(); if(r.length<2) break;
     let si=-1, sl=1e9;
-    r.forEach((x,q)=>{ const l=x.b-x.a+1; if(l<8&&l<sl){ sl=l; si=q; } });
+    r.forEach((x,q)=>{ const l=x.b-x.a+1; let d=0; if(live) for(let i=x.a;i<=x.b;i++) d+=ev[i].dur;
+      if((l<RUN_MIN||live&&d<KEY_NEW_S)&&l<sl){ sl=l; si=q; } });
     if(si<0) break;
     const x=r[si], to= si>0? r[si-1].key : r[si+1].key;
     for(let i=x.a;i<=x.b;i++) path[i]=to;
@@ -11117,7 +11159,7 @@ function xKeys(ev){
   let p=at.find(v=>v>=0);
   return at.map(v=> v>=0? (p=v) : p);
 }
-function staffModel(N){
+function staffModel(N,live){
   const ev=N.map((n,k)=>{
     if(n.c0!=null&&n.cents===n.cK) n.cents=n.c0;   // the key is found on the piano's readings
     if(n.second&&n.second.c0!=null&&n.second.cents===n.second.cK) n.second.cents=n.second.c0;
@@ -11128,7 +11170,7 @@ function staffModel(N){
     ps.sort((a,b)=>b.midi-a.midi);
     return {n,k,ps,dur:Math.max(0,n.t1-n.t0)||0};
   });
-  const keys=xKeys(ev)||guessKeys(ev);
+  const keys=xKeys(ev)||guessKeys(ev,live);
   ev.forEach((e,i)=>{
     e.key=keys[i];
     const K=KEYS[e.key];
@@ -14220,9 +14262,9 @@ function railFull(on){
   clearTimeout(railFull.t);
   vm.classList.toggle("rail-full",on);
   vm.classList.remove("rail-swap");
-  if(on){ vm.classList.add("rail-stage"); clockHome(); }
+  if(on){ vm.classList.add("rail-stage"); clockHome(); stageRuler(true); }
   else railFull.t=setTimeout(()=>{
-    vm.classList.remove("rail-stage"); clockHome(); void vm.offsetWidth; vm.classList.add("rail-swap");
+    vm.classList.remove("rail-stage"); clockHome(); stageRuler(false); void vm.offsetWidth; vm.classList.add("rail-swap");
     railFull.t=setTimeout(()=>vm.classList.remove("rail-swap"),550);
   },450);
   const b=$("railTog"), t= on? "Back to the staff" : "Open the sidebar";
@@ -14235,6 +14277,34 @@ function railFull(on){
   })();
 }
 $("railTog").onclick=()=>railFull(!$("vMain").classList.contains("rail-full"));
+/* The staff put away (the sidebar opened out): the pitch ruler stays, at the right of the clock, the buttons and the
+   readings in the middle, as tall as they are together - not at the screen's edge (2026-12-13: it went with the
+   staff). Back at the staff, it goes back beside it. */
+const STR_GAP=56;
+function stageRuler(on){
+  const sl=document.querySelector(".lvsl"), vm=$("vMain"); if(!sl) return;
+  if(on){
+    if(!stageRuler.home) stageRuler.home=sl.parentElement;
+    if(sl.parentElement!==vm) vm.appendChild(sl);
+    sl.classList.add("stage"); stagePlace();
+    // the clock and buttons glide in with the edge: placed again once they are where they stay
+    clearTimeout(stageRuler.t); stageRuler.t=setTimeout(stagePlace,480);
+  }else{
+    clearTimeout(stageRuler.t);
+    sl.classList.remove("stage"); sl.style.left=sl.style.top=sl.style.height="";
+    const h=stageRuler.home; if(h&&sl.parentElement!==h) h.insertBefore(sl,h.firstChild);
+  }
+}
+function stagePlace(){
+  const sl=document.querySelector(".lvsl.stage"), vm=$("vMain"); if(!sl||!vm.classList.contains("rail-stage")) return;
+  const R=[$("recClock"),document.querySelector("#rctl .rbtns"),...document.querySelectorAll("#vMain .rail .grid2 .cell")]
+    .filter(e=>e&&e.offsetParent&&!e.hidden).map(e=>e.getBoundingClientRect()).filter(r=>r.width&&r.height);
+  if(!R.length) return;
+  const right=Math.max(...R.map(r=>r.right)), top=Math.min(...R.map(r=>r.top)), bot=Math.max(...R.map(r=>r.bottom));
+  const w=sl.offsetWidth||80, left=Math.min(right+STR_GAP,innerWidth-w-16);
+  sl.style.left=Math.round(left)+"px"; sl.style.top=Math.round(top)+"px"; sl.style.height=Math.round(bot-top)+"px";
+}
+window.addEventListener("resize",()=>{ if($("vMain").classList.contains("rail-stage")) stagePlace(); });
 /* ---- Display: Staff: the tuning bar and the staff ---- */
 const LAY2=true;
 const lay2On=()=>$("vMain").classList.contains("lay2");
@@ -14334,7 +14404,7 @@ function lvStaffDraw(N){
   if(LVS.sig===sig) return;
   LVS.sig=sig;
   let ev=[];
-  if(N.length){ const was=S.xNames; S.xNames=LVS.xNames||[]; try{ ev=staffModel(N); } finally{ S.xNames=was; } }   // the key of this take's match, not the last one Analyze read
+  if(N.length){ const was=S.xNames; S.xNames=LVS.xNames||[]; try{ ev=staffModel(N,true); } finally{ S.xNames=was; } }   // the key of this take's match, not the last one Analyze read
   ev.forEach(e=>{
     stPrep(e);
     // every note keeps room for an accidental, so one gained or lost (the key guessed again) moves nothing
@@ -15120,7 +15190,7 @@ function lvPartRun(dl){
     while(!r.done&&(dl.timeRemaining()>3||(dl.didTimeout&&++k<4))) r=j.g.next();
     if(!r.done) break;
     LVPQ.q.shift();
-    if(isFinite(r.value)&&LVS.bg.includes(j.n)){ j.n.cents=r.value; j.n.cSrc="part"; LVS.bgRev++; }
+    if(isFinite(r.value)&&LVS.bg.includes(j.n)){ j.n.cents=r.value; j.n.cSrc="part"; centsNear([j.n]); LVS.bgRev++; }
     if(dl.didTimeout) break;
   }
   if(LVPQ.q.length) lvPartNext(); else LVPQ.busy=false;
@@ -15567,9 +15637,12 @@ new MutationObserver(lvBtnHome).observe($("lvBox"),{attributes:true,attributeFil
     if(e.target.closest("#staffSvg")) return;
     const bin=e.target.closest("#lvStaffSvg .sndel");
     if(bin){ lvNoteDel(bin.closest("[data-lk]")); return; }
-    if(LV&&LV.paused&&e.target.closest("#lvStaffSvg .sn")){   // paused, among the notes: not a resume -
-      const g=e.target.closest("[data-lk]"), n= g&&LVP.open? lvDrawn().find(n=>"n"+n.key===g.dataset.lk) : null;
-      if(n) pbSeek(n.t0+0.001);                                   // the player to the note's start, as on Analyze
+    // paused, with the player under it: the staff is the take's, not a resume - a tap anywhere on a note (its head,
+    // its cents, the room round it) puts the player at its start, as on Analyze; elsewhere on the staff nothing.
+    // A tap between the notes had gone on recording while the take was played back (2026-12-13).
+    if(LV&&LV.paused&&(LVP.open? e.target.closest("#lvStaffBox") : e.target.closest("#lvStaffSvg .sn"))){
+      const g=e.target.closest('#lvStaffSvg [data-lk^="n"]'), n= g&&LVP.open? lvDrawn().find(n=>"n"+n.key===g.dataset.lk) : null;
+      if(n) pbSeek(n.t0+0.001);
       return;
     }
     if(e.target===sb&&e.offsetX>=sb.clientWidth) return;
@@ -26142,6 +26215,7 @@ async function lvBgAmtRun(P,L,end,pz){
     const r=lvHallNote(n.t0,n.t1); if(r==null||r===n.target) continue;
     const v=lvHallCents(n.t0,n.t1,r); if(!isFinite(v)) continue;
     n.target=r; n.name=noteName(r); n.cents=v; n.cSrc="live"; n.renamed=true; filled++; }
+  filled+=centsNear(LVS.bg);   // named for the nearest semitone, never shown 100 cents off one
   const changed= M.length||LVS.bg.length!==was+M.length;
   if(changed||filled) LVS.bgRev++;
   if(changed&&F) await lvMatch(cq,midi,voiced,ft);
