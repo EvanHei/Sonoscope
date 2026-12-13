@@ -3210,6 +3210,7 @@ let AMT_USE=true, AMT_TIDY=false;
 let BP_OPT={onset:0.5,frame:0.3,minLen:5};   // the model's note thresholds (its own defaults)   // BP_TIDY: the tracker's slide and sliver clean-up on the model's notes too (cost quick notes; off)              // false: the pitch tracker alone
 const BP_TOG=0.02;          // s: notes starting this close together start together
 const BP_MIN=0.05;          // s: shorter, once made one line, is not a note
+const BP_REBOW_ON=0.6, BP_REBOW_DUR=0.5;   // a bow change on a held note: the model's onset for it, and how long each part lasts (bpLine)
 const BP_JOIN=0.03;         // s: the same pitch again after a gap this short is the same note
 const BP_QUICK=0.45;        // s: a note shorter than this the model may add on its own
 const BP_SLIDE=0.12;        // s: a passing note shorter than this, and much shorter than its neighbours, is a slide
@@ -3221,14 +3222,71 @@ const BP_REACH=33;          // semitones over the top string the model's notes m
 const BP_PARTIALS=[12,19,24,28,31,34,36];
 const BP_PHANTOM=0.1, BP_REAL=0.25;   // a fundamental's level against the loudest peak: under the first, no note's; over the second, a note's (bpNotesOf)
 const BP_RESUME=0.25;       // s: a gap in the line this long that a held note of the model's still covers is that note again (double stops)
+/* Wide vibrato, as the model hears it. A held note swung wide (40 to 80 cents either way, the way a player warms a
+   long note) reaches the semitones either side at every swing, and the model starts a note there for a split second
+   each time: a held F2 came out with an E2 five times a second under it, and a G2 swung 80 cents had no G2 at all -
+   an F#2 and an A-flat2 by turns, 40 notes in three seconds (2026-12-12, test takes; a player saw the same notes
+   repeated and the next note flickering). Two things put it back:
+   - a blip (VM_BLIP s or less) a semitone or two from a note held on through it, and quieter, is that note's swing;
+   - a run of blips that turns back and forth within VM_SPAN semitones, VM_RUN s or more, with gaps between them (a
+     swing reaches the next semitone for part of each turn - a trill's notes follow on with none, so a trill keeps
+     its notes) is one note, at its middle. */
+const VM_BLIP=0.25, VM_SPAN=2, VM_RUN=0.5, VM_GAP=0.15, VM_FILL=0.75, VM_TURNS=3;
+function vibMerge(ev){
+  if(!ev||ev.length<3) return ev;
+  const L=ev.slice().sort((a,b)=>a.t0-b.t0), dur=n=>n.t1-n.t0, drop=new Set();
+  // 1. a blip held through: notes of one pitch a semitone or two off cover most of it, last a while, and are louder
+  for(const n of L){
+    if(dur(n)>VM_BLIP) continue;
+    for(let d=-VM_SPAN;d<=VM_SPAN;d++){
+      if(!d) continue;
+      const H=L.filter(h=>h!==n&&h.midi===n.midi+d&&h.t0<n.t1&&h.t1>n.t0);
+      if(!H.length) continue;
+      let cov=0; for(const h of H) cov+=Math.min(h.t1,n.t1)-Math.max(h.t0,n.t0);
+      const held=H.reduce((a,h)=>a+dur(h),0), loud=Math.max(...H.map(h=>h.amp||0));
+      if(cov>=0.8*dur(n)&&held>=Math.max(0.3,3*dur(n))&&(n.amp==null||n.amp<=loud)){ drop.add(n); break; }
+    }
+  }
+  const K=L.filter(n=>!drop.has(n));
+  // 2. a run of blips turning back and forth, with gaps: one note, at its middle
+  const M=[]; let i=0;
+  while(i<K.length){
+    let j=i, lo=K[i].midi, hi=K[i].midi, end=K[i].t1;
+    if(dur(K[i])<=VM_BLIP)
+      while(j+1<K.length&&dur(K[j+1])<=VM_BLIP&&K[j+1].t0-end<=VM_GAP&&Math.max(hi,K[j+1].midi)-Math.min(lo,K[j+1].midi)<=VM_SPAN){
+        j++; lo=Math.min(lo,K[j].midi); hi=Math.max(hi,K[j].midi); end=Math.max(end,K[j].t1); }
+    const R=K.slice(i,j+1), span=end-K[i].t0;
+    let turns=0; for(let k=2;k<R.length;k++){ const a=R[k-1].midi-R[k-2].midi, b=R[k].midi-R[k-1].midi; if(a*b<0) turns++; }
+    let cov=0, ce=-1; for(const n of R){ const a=Math.max(n.t0,ce); if(n.t1>a) cov+=n.t1-a; ce=Math.max(ce,n.t1); }
+    if(R.length>=4&&hi>lo&&span>=VM_RUN&&turns>=VM_TURNS&&cov/span<VM_FILL){
+      let w=0, m=0; for(const n of R){ w+=dur(n); m+=n.midi*dur(n); }
+      M.push({...R[0],t1:end,midi:Math.round(m/w),amp:Math.max(...R.map(n=>n.amp||0)),vibRun:true}); i=j+1;
+    } else { M.push(K[i]); i++; }
+  }
+  // 3. a held note's pieces either side of a swing are one note again: the model starts it afresh after each swing,
+  // a tenth of a second on, with only blips a semitone or two off between (a held F4 swung 60 cents was four notes)
+  const out=[];
+  for(const n of M){
+    let p=null; for(let k=out.length-1;k>=0&&out[k].t1>n.t0-1;k--) if(out[k].midi===n.midi){ p=out[k]; break; }
+    if(p&&Math.max(dur(p),dur(n))>VM_BLIP&&n.t0-p.t1<=VM_GAP){
+      const gap=out.filter(b=>b!==p&&b.t0>=p.t0&&b.t0<n.t0);
+      if(gap.length&&gap.every(b=>dur(b)<=VM_BLIP&&Math.abs(b.midi-n.midi)<=VM_SPAN&&(b.amp||0)<=Math.max(p.amp||0,n.amp||0))){
+        for(const b of gap) out.splice(out.indexOf(b),1);
+        p.t1=Math.max(p.t1,n.t1); p.amp=Math.max(p.amp||0,n.amp||0); continue; }
+    }
+    out.push({...n});
+  }
+  return out;
+}
 function bpLine(ev){
+  ev=vibMerge(ev);
   const L=ev.slice().sort((a,b)=>a.t0-b.t0||b.amp-a.amp), one=[];
   for(let i=0;i<L.length;i++){
     const n=L[i];
     // a quieter note starting with a louder one is its second voice
     if(one.length&&Math.abs(one[one.length-1].t0-n.t0)<BP_TOG) continue;
     const nx=L.slice(i+1).find(o=>o.t0>n.t0+BP_TOG), end= nx? Math.min(n.t1,nx.t0) : n.t1;
-    if(end-n.t0>=BP_MIN) one.push({t0:n.t0,t1:end,midi:n.midi,amp:n.amp});
+    if(end-n.t0>=BP_MIN) one.push({t0:n.t0,t1:end,midi:n.midi,amp:n.amp,ev:n});
   }
   // In a take of double stops a held note comes back where a shorter one over it has ended: the model holds it on,
   // but each note ends the one before, and the line was left empty until the next note began - an open string ringing
@@ -3243,12 +3301,18 @@ function bpLine(ev){
     }
     if(add.length){ one.push(...add); one.sort((p,q)=>p.t0-q.t0); }
   }
+  // the same pitch again straight after is the same note - but not where Sonoscope's own model heard it start again
+  // plainly (BP_REBOW_ON) and each part is held a while: a bow change on a held note leaves a gap of 0.02 s, and four
+  // bows on one note had been one note (2026-12-12: a player's "4 top notes, 4 bottom notes", 13 s apiece). A held
+  // note's vibrato swells the model also hears start again, less plainly and for a fraction of a second at a time.
   const out=[];
   for(const n of one){
     const p=out[out.length-1];
-    if(p&&p.midi===n.midi&&n.t0-p.t1<=BP_JOIN) p.t1=Math.max(p.t1,n.t1);
+    const rebow= p&&p.ev&&n.ev&&p.ev!==n.ev&&n.ev.on!=null&&n.ev.on>=BP_REBOW_ON&&p.t1-p.t0>=BP_REBOW_DUR&&n.ev.t1-n.ev.t0>=BP_REBOW_DUR;
+    if(p&&p.midi===n.midi&&n.t0-p.t1<=BP_JOIN&&!rebow) p.t1=Math.max(p.t1,n.t1);
     else out.push({...n});
   }
+  for(const n of out) delete n.ev;
   // the other notes the model hears over each, for bpNotesOf
   for(const n of out) n.tog=[...new Set(L.filter(o=>o.midi!==n.midi&&o.t0<n.t1-BP_TOG&&o.t1>n.t0+BP_TOG).map(o=>o.midi))];
   return out;
@@ -8215,7 +8279,10 @@ function liveSecond(f1,aref,on){
     // recordings of the Bach suites it was a fifth of the pairs shown over
     // single notes; a player's own double stops are never seconds.
     const ringSec= INSTR.manyPart&&P.hi-P.lo<=2&&LV.m1h.includes(other)&&!held;
-    if(rd.both&&(held||!fade&&settled&&tailOk)&&!ringSec){
+    // Nor a second over a note held with a wide vibrato: the swing reaching the next semitone, not a string stopped
+    // there (2026-12-12: a held F4 swung 60 cents was shown as F4 with F#4, and Auto split the view on it)
+    const vibSec= P.hi-P.lo<=2&&LV.wide&&!held;
+    if(rd.both&&(held||!fade&&settled&&tailOk)&&!ringSec&&!vibSec){
       LV.pv=P; LV.pvMiss=0; LV.pvLast=LV.fr; LV.pvFr0=LV.fr;
       // a new pair is a new note unless it grew out of the one already counted
       if(LV.note!==null&&LV.note!==P.lo&&LV.note!==P.hi) LV.count++;
@@ -8356,7 +8423,9 @@ const octProven=m1=> INSTR.manyPart&&LV.octRK===m1&&LV.octW>=OCT_PROOF;
 const DYN_ME={
   "Cello":[-36.6,-30.3,-27.5,-25.9,-23.4]
 };
-const OCT_QUIET=0;               // index into DYN_ME: under the pp|p boundary no octave is taken
+const OCT_QUIET=1;               // index into DYN_ME: under the p|mp boundary no octave is taken
+                                 // (2026-12-12: was the pp|p one - the same player's single G3 played piano, at -30.5,
+                                 // split the view for an octave G3+G4 and wrote it; their octaves were all -25 or louder)
 const OCT_QUIET_WIN=2.5;         // seconds of playing the level is the median of
 const OCT_VIB=5;                 // cents: a note swinging this much has vibrato, and is no octave
 const OCT_VIB_N=30, OCT_VIB_MIN=15;
@@ -8518,7 +8587,7 @@ const DSA_OCT_W=0.7;            // what a frame of octave counts for in that sum
 const DSA_SPAN=16;              // semitones: a wider pair (past a tenth) never splits it
 const DSA_KEEP=0.5;             // seconds a pair must hold to keep it split
 const DSA_EXIT=8;               // seconds of single notes before it goes back to one
-const DSA_START=0.6;           // seconds into a note a pair may first be heard and still count as bowed with it
+const DSA_LEFT=0.5;            // seconds the note just left must have lasted alone to be taken for ringing on (DSA_RING)
 const DSA_RING=2;               // seconds after an open string is left that a pair with it is taken for it ringing on
 function dsAuto(voiced){
   const A=LV.dsa||(LV.dsa={on:false,fr:0,runs:[],cur:null,solo:0,seen:false});
@@ -8530,16 +8599,21 @@ function dsAuto(voiced){
     // the open string just left, ringing on under the note now played: no bow on it, so not a double stop. On a
     // player's open strings (2026-12-11) the D string rang a full second under the G after it - steady, so not caught
     // as fading - and the view split: the model's notes gave way to the live view's, and stray notes stayed
-    const pn=LV.prevNote, ring= pn!=null&&INSTR.open.includes(pn)&&(P.lo===pn||P.hi===pn)&&(P.lo===LV.note||P.hi===LV.note)
-      &&LV.prevFr!=null&&f-LV.prevFr<DSA_RING*LV_HZ;
-    // and only a pair that comes with a note's start, both strings bowed at once: one heard under a note already
-    // sounding a while is a string ringing under it - the D still ringing as the G came in, with the tracker still on
-    // the D (2026-12-12: the same player's open strings split the view at 12 s, then and before Sonoscope's own model,
-    // D3+G2 and Eb3+G2 written for a G). Nor one whose other note is the note just left, ringing on.
+    const pn=LV.prevNote, ring= pn!=null&&d%12!==0&&INSTR.open.includes(pn)&&(P.lo===pn||P.hi===pn)&&(P.lo===LV.note||P.hi===LV.note)
+      &&LV.prevFr!=null&&LV.fr-LV.prevFr<DSA_RING*LV_HZ;
+    // nor the note just left, played on its own a while, heard on under the next - or a semitone off it, the ringing
+    // string read a little sharp (2026-12-12: a player's open strings split the view at 12 s, then and before
+    // Sonoscope's own model: D3+G2 and Eb3+G2 written for a G, the D left 1.8 s before). Only that note: a pair heard
+    // late in a note is still a double stop - an octave's top note is often heard a second or more into the bow, and
+    // a note bowed under one already sounding (A3, then A3 and B2) comes in late (same player, same day: a rule
+    // against any pair heard over 0.6 s into a note kept the view from ever splitting on their octaves). Not an octave,
+    // whose two notes the tracker goes between as it is held - octaves have their own, stricter, rules (DSA_RUN_OCT).
+    // (LV.fr, not f: prevFr is a count of LV.fr, the frames heard; f counts every frame, silences too, and with it
+    // the note was always long gone - neither rule ever held, and the open strings split the view all the same)
     const other= P.lo===LV.note? P.hi : P.hi===LV.note? P.lo : null;
-    const late= other===null||LV.noteT0==null||(LV.tNow||0)-LV.noteT0>DSA_START
-      ||pn!=null&&other===pn&&LV.prevFr!=null&&f-LV.prevFr<DSA_RING*LV_HZ;
-    A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct||ring||late? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
+    const late= pn!=null&&other!=null&&d%12!==0&&Math.abs(other-pn)<=1&&pn!==LV.note&&(LV.prevDur||0)>=DSA_LEFT
+      &&LV.prevFr!=null&&LV.fr-LV.prevFr<DSA_RING*LV_HZ;
+    A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct||ring||late||d<=2&&LV.wide? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
   if(P&&!lowOct) for(const r of A.runs) if(r.low&&r.k===k){ r.low=false; r.w=DSA_OCT_W; }   // proven: its runs before count too
   const w0=f-DSA_WIN*LV_HZ;
   while(A.runs.length&&A.runs[0].e<w0) A.runs.shift();
@@ -8900,23 +8974,20 @@ function liveFrame(){
   // note tracking with the same hysteresis idea as the offline segmenter
   if(voiced){
     const n=Math.round(midi);
+    LV.wide= LV.note!==null&&lvWide();
     if(LV.note===null){ LV.note=n; LV.count++; LV.cents=[]; LV.noteT0=t; }
     // the pitch track moving between the two notes of a held pair is the same
     // double stop, not a new note
     else if(LV.pv&&(n===LV.pv.lo||n===LV.pv.hi)&&(LV.note===LV.pv.lo||LV.note===LV.pv.hi)) LV.pend=0;
+    else if(LV.wide){
+      // A wide vibrato reaches the next semitone at every swing, and three frames there made it the note: a held note
+      // flickered to the one beside it and back, and was written again each time (2026-12-12: held notes swung 60 and
+      // 80 cents, and a player's own). Through a vibrato the note is where the swing is centred, over a whole swing.
+      const R=LV.hist.slice(-LV_VIB_WIN).map(h=>h.m).filter(isFinite), mm= R.length>=LV_VIB_WIN-2? mean(R) : NaN;
+      if(isFinite(mm)&&Math.abs(mm-LV.note)>LV_VIB_MOVE&&Math.round(mm)!==LV.note) lvNoteTo(Math.round(mm),t); else LV.pend=0;
+    }
     else if(Math.abs(midi-LV.note)>0.72){
-      if(++LV.pend>=3){
-        LV.prevNote=LV.note; LV.prevFr=LV.fr; LV.note=n; LV.count++; LV.pend=0; LV.cents=[];
-        LV.prevDur= LV.noteT0!=null? t-LV.noteT0 : null; LV.noteT0=t;
-        // The evidence for a pair holding the new note was gathered over these frames, with the new note sounding:
-        // it is kept, so the pair is not built up again from nothing a few frames after it began. Not for a pair
-        // whose other note is the note just played (justPlayed), still ringing - on Bach's suites, kept, it put a
-        // pair over single notes a fifth more often.
-        const keep= INSTR.manyPart&&EV_KEEP? Object.entries(LV.ev).filter(([k])=>{ const [a,b]=k.split("/").map(Number);
-          return (a===n||b===n)&&!justPlayed(a===n? b : a); }) : [];
-        dropSecond();
-        for(const [k,v] of keep) LV.ev[k]=v;
-      }
+      if(++LV.pend>=3) lvNoteTo(n,t);
     }else LV.pend=0;
     LV.cents.push((midi-LV.note)*100);
     if(LV.cents.length>Math.round(1.4*LV_HZ)) LV.cents.shift();
@@ -9063,13 +9134,38 @@ S.arefLive=()=>clamp(parseFloat($("aref").value)||440,330,500);
 // LSC_MIN 0.08 and LSC_EVERY 50 until 2026-12-06: a note now goes down faint as soon as the tracker is sure of it
 const LSC_BACK=true, LSC_MIN=0.04, LSC_REST=0.6, LSC_GAP=0.1, LSC_KEEP=60, LSC_LED=2, LSC_EVERY=16;   // LSC_EVERY: ms between looks at the staff (liveLoop)
 const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+/* The live note changes to n (from a reading of it a few frames running, or a wide vibrato's centre moving there) */
+function lvNoteTo(n,t){
+        LV.prevNote=LV.note; LV.prevFr=LV.fr; LV.note=n; LV.count++; LV.pend=0; LV.cents=[];
+        LV.prevDur= LV.noteT0!=null? t-LV.noteT0 : null; LV.noteT0=t;
+        // The evidence for a pair holding the new note was gathered over these frames, with the new note sounding:
+        // it is kept, so the pair is not built up again from nothing a few frames after it began. Not for a pair
+        // whose other note is the note just played (justPlayed), still ringing - on Bach's suites, kept, it put a
+        // pair over single notes a fifth more often.
+        const keep= INSTR.manyPart&&EV_KEEP? Object.entries(LV.ev).filter(([k])=>{ const [a,b]=k.split("/").map(Number);
+          return (a===n||b===n)&&!justPlayed(a===n? b : a); }) : [];
+        dropSecond();
+        for(const [k,v] of keep) LV.ev[k]=v;
+}
+/* Is the note held with a wide vibrato: over the last LV_VIB_LOOK frames the pitch swings back and forth across its
+   middle (LV_VIB_TURNS times or more) at least LV_VIB_WIDE semitones from end to end. A step to another note crosses
+   its middle once; a slide, not at all. */
+const LV_VIB_LOOK=30, LV_VIB_WIDE=0.6, LV_VIB_TURNS=4, LV_VIB_WIN=9, LV_VIB_MOVE=0.6;
+function lvWide(){
+  const H=LV.hist, R=[]; for(let i=H.length-1;i>=0&&R.length<LV_VIB_LOOK;i--){ if(!isFinite(H[i].m)) break; R.push(H[i].m); }
+  if(R.length<LV_VIB_LOOK) return false;
+  let lo=Infinity, hi=-Infinity, mu=0; for(const v of R){ lo=Math.min(lo,v); hi=Math.max(hi,v); mu+=v; } mu/=R.length;
+  if(hi-lo<LV_VIB_WIDE||hi-lo>2.5) return false;
+  let turns=0, sg=0; for(const v of R){ const g=Math.sign(v-mu); if(g&&sg&&g!==sg) turns++; if(g) sg=g; }
+  return turns>=LV_VIB_TURNS;
+}
 function lscTrack(t,voiced,midi){
   const L=LV.lsc;
   let key=null, m=NaN, m2=null, c=NaN, c2=NaN;
   if(LV.pv&&$("dsOn").checked){
     m=LV.pv.hi; m2=LV.pv.lo; key=m2+"/"+m;
     if(LV.vr){ c=LV.vr.hi; c2=LV.vr.lo; }
-  }else if(voiced&&LV.note!==null&&Math.abs(midi-LV.note)<0.72&&LV.note>=INSTR.open[0]-LSC_UNDER){
+  }else if(voiced&&LV.note!==null&&Math.abs(midi-LV.note)<(LV.wide? 1.3 : 0.72)&&LV.note>=INSTR.open[0]-LSC_UNDER){   // (a wide vibrato's swing is the note's)
     // not under the lowest string: an octave under the note, as the tracker reads a low string dying away
     // (2026-12-11: a C1 after a player's open C)
     m=LV.note; key=String(m); c=(midi-m)*100;
@@ -9230,7 +9326,10 @@ function stopLive(analyzeIt,keepBlob){
   // whether the take split: its analysis looks for pairs if so
   S.dsSeen=!!(LV.dsa&&LV.dsa.seen);
   LV=null;
-  setRec("idle");
+  // set again once idle: going idle puts back what S was when the take's reading began (pzaEnd), and with it a take
+  // that split into double stops was analysed for single notes - every pair lost (2026-12-12, a player's sixths)
+  { const keep={liveLog:S.liveLog,liveLogSr:S.liveLogSr,liveLogN:S.liveLogN,liveSeen:S.liveSeen,liveBlob:S.liveBlob,liveClicks:S.liveClicks,dsSeen:S.dsSeen};
+    setRec("idle"); Object.assign(S,keep); }
   if(dsAutoOn()&&$("dsOn").checked){ $("dsOn").checked=false; setDsView(); }
   const finish=async blob=>{
     if(blob&&blob.size||!keepBlob) S.liveBlob= blob&&blob.size? blob : null;   // for the debug capture
@@ -14223,7 +14322,10 @@ function lvStaffDraw(N){
   }
   // the settled notes - the background analysis's (lvBgNotes), or the live view's finished ones - and after them,
   // faint, what the live view has heard since (lvProv), until the analysis settles that stretch too
-  const settled=lvDrawn(), prov=lvProv();
+  // only notes with a pitch reading: one without was drawn gray till a later pass read it (2026-12-12: a player wanted
+  // none - the notes went in late enough before, 5 s, that the reading was always there)
+  const hasC=n=>isFinite(n.cents)&&(!n.second||isFinite(n.second.cents));
+  const settled=lvDrawn().filter(hasC), prov=lvProv().filter(hasC);
   lvSeen(settled,prov);
   N=settled.concat(prov).map((n,i)=>Object.assign(n,{i}));
   const cur=settled.length? settled[settled.length-1] : null;
@@ -15048,7 +15150,28 @@ function lvBgCentsOf(t0,t1,m,midi,voiced,ft,c){
     const d=1200*Math.log2(c.G.hz[j]/(c.aref*Math.pow(2,(m-69)/12))); if(Math.abs(d)<90) cs.push(d); }
   if(cs.length) lvBgCentsOf.src="sf";
   if(!cs.length&&c.x){ const d=lvBgCents(c.x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); if(isFinite(d)){ cs.push(d); lvBgCentsOf.src="x"; } }
-  return cs.length? median(cs) : NaN;
+  if(cs.length) return median(cs);
+  // and failing those, the live pitch reading over the note - what its faint note was coloured by. With no cents a
+  // filled note was drawn gray, for up to a minute till a later pass read it (2026-12-12: the first five notes of a
+  // slow scale, gray 5 to 10 s apiece, after their faint notes had been in colour)
+  const v=lvHallCents(t0,t1,m); if(isFinite(v)) lvBgCentsOf.src="live";
+  return v;
+}
+// the note the live reading held through most of t0-t1 (its middle), or null
+function lvHallNote(t0,t1){
+  const A=LV&&LV.hall; if(!A||!A.length) return null;
+  const d=t1-t0, a=t0+0.15*d, b=t1-0.15*d;
+  let lo=0, hi=A.length; while(lo<hi){ const k=(lo+hi)>>1; if(A[k].t<a) lo=k+1; else hi=k; }
+  const C={}; let n=0; for(let k=lo;k<A.length&&A[k].t<=b;k++){ n++; const x=A[k].m; if(isFinite(x)){ const r=Math.round(x); C[r]=(C[r]||0)+1; } }
+  let best=null, bc=0; for(const r in C) if(C[r]>bc){ bc=C[r]; best=+r; }
+  return n>=3&&bc>=0.6*n? best : null;
+}
+function lvHallCents(t0,t1,m){
+  const A=LV&&LV.hall; if(!A||!A.length) return NaN;
+  const d=t1-t0, a=t0+0.15*d, b=t1-0.15*d;
+  let lo=0, hi=A.length; while(lo<hi){ const k=(lo+hi)>>1; if(A[k].t<a) lo=k+1; else hi=k; }
+  const v=[]; for(let k=lo;k<A.length&&A[k].t<=b;k++){ const x=A[k].m; v.push(isFinite(x)&&Math.abs(x-m)<0.9? (x-m)*100 : NaN); }
+  return v.filter(isFinite).length>=3? noteCentre(v,LV_HZ) : NaN;
 }
 /* The notes written so far matched as Analyze matches a take (xMatch, xFix): a note read at the wrong pitch where
    a matched scale or piece and the sound say otherwise is put right, a written note skipped and heard is put in,
@@ -15260,6 +15383,24 @@ function lvDrawn(){
    settles a note a second and a half to three later (it reads the take back every PRE_EVERY_LIVE s, and leaves its
    last LVBG_SETTLE s unsettled), and a double stop's notes went down only once over. Each gives way to the settled
    notes as they come for its stretch. */
+/* A slide between two notes - short beside both, pitched between them, touching each - is no note (as bpLineOf has it
+   for Basic Pitch's notes; the model's own line had no such check). 2026-12-12, a player's fast E-flat major scales:
+   the semitone a finger slid through - E5 between F5 and Eb5, F#3 between F3 and G3 - put up faint for 2 s, a few
+   written for good, where Analyze has none of them. N: in time order, each {t0,t1} and its pitch by pm. Not a pair. */
+const LV_SLIDE=0.12, LV_SLIDE_K=0.5, LV_SLIDE_GAP=0.06, LV_SLIDE_TONE=0.08, LV_SLIDE_K2=0.7;
+function lvSlideOut(N,pm,second){
+  if(!N||N.length<3) return N;
+  const out=N.filter((n,i)=>{ const A=N[i-1], B=N[i+1], d=n.t1-n.t0;
+    if(!A||!B||d>=LV_SLIDE||second(n)||second(A)||second(B)) return true;
+    const m=pm(n), a=pm(A), b=pm(B);
+    // the semitone between two notes a tone apart, in a quick run, held a moment only: put by more (Bb5 0.14 s, B5
+    // 0.05, C6 0.08 - a scale's notes all as short as the slide between them)
+    const K= Math.abs(a-b)===2&&d<=LV_SLIDE_TONE? LV_SLIDE_K2 : LV_SLIDE_K;
+    if(d>=K*Math.min(A.t1-A.t0,B.t1-B.t0)) return true;
+    if(n.t0-A.t1>LV_SLIDE_GAP||B.t0-n.t1>LV_SLIDE_GAP) return true;
+    return !(m>Math.min(a,b)&&m<Math.max(a,b)); });
+  return out.length===N.length? N : out;
+}
 function lvProv(){
   if(!LV||!LV.lsc) return [];
   const from=(LVS.bgEnd||0)-0.02, L=LV.lsc, sp=LV.speech, out=[];
@@ -15282,6 +15423,15 @@ function lvProv(){
   };
   for(const n of L.done) add(n,false);
   if(L.cur&&L.cur.t1-L.cur.t0>=LSC_MIN) add(L.cur,true);
+  // slides out (lvSlideOut): the one being played, not yet as long as it will be, judges the one before it only once
+  // it is; the last settled note stands before the first
+  if(out.length>=2){
+    const last=LVS.bg.length? LVS.bg[LVS.bg.length-1] : null;
+    const cur= L.cur&&out.length&&out[out.length-1].key===("p"+L.cur.key+"@"+L.cur.t0.toFixed(2))? out[out.length-1] : null;
+    const seq=(last? [last] : []).concat(out);
+    const kept=new Set(lvSlideOut(seq,n=>n.target,n=>!!n.second));
+    return out.filter(n=>kept.has(n)||n===cur);
+  }
   return out;
 }
 function lvDrawn0(){
@@ -25950,7 +26100,7 @@ async function lvBgAmtRun(P,L,end,pz){
   for(let t=0;t<T;t++) for(let k=0;k<KY;k++){
     for(let c=0;c<3;c++) PP[(c*KY+k)*T+t]=Q.P[((r0+t)*3+c)*KY+k];
     AA[k*T+t]=Q.A[(r0+t)*KY+k]; }
-  const t00=r0*fs, ev=amtClean(A.decode(PP,AA,T,K.th[0],K.th[1]).map(n=>({...n,t0:n.t0+t00,t1:n.t1+t00})),x,P.amtLv||(P.amtLv=amtLevels(x))), line=bpLine(ev);
+  const t00=r0*fs, ev=amtClean(A.decode(PP,AA,T,K.th[0],K.th[1]).map(n=>({...n,t0:n.t0+t00,t1:n.t1+t00})),x,P.amtLv||(P.amtLv=amtLevels(x))), line=lvSlideOut(bpLine(ev),n=>n.midi,()=>false);
   const F=P.fixCtx, ft=k=>(k*HOP+WIN/2)/SR;
   const midi= F? F.midi : new Float32Array(0), voiced= F? F.voiced : new Uint8Array(0);
   const c= F? {...F.c,x} : {x,G:{hz:[],conf:[]},aref:S.arefLive()};
@@ -25986,6 +26136,12 @@ async function lvBgAmtRun(P,L,end,pz){
   LVS.bgEnd=LVS.bg.reduce((e,n)=>n.lsc? Math.max(e,n.t1) : e,upto);   // the live view's notes not yet read past
   let filled=0;   // cents the trackers had not reached when written
   for(const n of LVS.bg) if(!n.lsc&&(!isFinite(n.cents)||(n.cSrc!=="yin"&&n.cSrc!=="part"))){ const v=lvBgCentsOf(n.t0,n.t1,n.target,midi,voiced,ft,cq); if(isFinite(v)&&(/^yin/.test(lvBgCentsOf.src)||!isFinite(n.cents))){ n.cents=v; n.cSrc=lvBgCentsOf.src; filled++; if(n.cSrc==="yin") lvPartQueue(n,c.x,c.aref); } }
+  // a filled note nothing was heard at - the model's note an octave or a twelfth off what was played (an A4 over a
+  // player's D3, a minute on the staff): the note the live reading heard through it, if it heard one plainly
+  for(const n of LVS.bg){ if(n.lsc||isFinite(n.cents)||n.t1>(LV&&LV.tNow||0)-0.3) continue;
+    const r=lvHallNote(n.t0,n.t1); if(r==null||r===n.target) continue;
+    const v=lvHallCents(n.t0,n.t1,r); if(!isFinite(v)) continue;
+    n.target=r; n.name=noteName(r); n.cents=v; n.cSrc="live"; n.renamed=true; filled++; }
   const changed= M.length||LVS.bg.length!==was+M.length;
   if(changed||filled) LVS.bgRev++;
   if(changed&&F) await lvMatch(cq,midi,voiced,ft);
