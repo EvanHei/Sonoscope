@@ -4239,6 +4239,35 @@ function bpFund(x,i,m0){
 }
 /* The note's name is the model's: should the readings put its middle on a
    neighbouring semitone, its cents are taken again from the model's note. */
+/* A note read one or two octaves over what the live view heard all through it, and never at its own height there: it
+   is taken down to the live view's, unless it was found with that note under it, or shown live as the octave over it
+   (the octave read from its top: liveOctaves). The
+   live view follows the lowest partial a note has; a bow of octaves, the top string strong, was read here two octaves
+   up, the octave of its top note, and another as its top note and the fifth over it (2026-12-15: a player's A flat
+   and B flat octaves, 6.6 s of G sharp 5, 3.4 s of B flat 3 and F 4). Run on notes measured: true if any moved. */
+const LOD_MIN=10, LOD_SHARE=0.7, LOD_OWN=0.1;
+function liveOctDown(notes,midi,frames,log){
+  let j=0, moved=0;
+  for(const nt of notes){
+    const idx=nt.idx; if(!idx||!idx.length) continue;
+    const t0=frames[idx[0]].t, t1=frames[idx[idx.length-1]].t, m=nt.target;
+    if(nt.second&&(nt.second.midi===m-12||nt.second.midi===m-24)) continue;
+    while(j<log.length&&log[j].t<t0) j++;
+    const L=[]; let n=0, ob=0;
+    for(let i=j;i<log.length&&log[i].t<=t1;i++){ n++; if(log[i].pair===(m-12)+"/"+m) ob++; if(log[i].f1>0) L.push(69+12*Math.log2(log[i].f1/S.aref)); }
+    if(L.length<LOD_MIN||!isFinite(m)) continue;
+    // shown live as the octave over its bottom note: liveOctaves gives it that note
+    if(!nt.second&&ob>=LIVE_ADD*n) continue;
+    const at=d=>L.filter(v=>Math.abs(v-(m-d))<0.5).length/L.length;
+    if(at(0)>LOD_OWN) continue;
+    const k= at(12)>=LOD_SHARE? 1 : at(24)>=LOD_SHARE? 2 : at(12)+at(24)>=LOD_SHARE&&at(24)>at(12)? 2 : at(12)+at(24)>=LOD_SHARE? 1 : 0;
+    if(!k||m-12*k<INSTR.open[0]) continue;
+    for(const i of idx){ if(isFinite(midi[i])) midi[i]-=12*k; if(frames[i].f0>0) frames[i].f0/=2**k; }
+    if(nt.bp&&isFinite(nt.bp.midi)) nt.bp.midi-=12*k;
+    nt.lod=k; moved++;
+  }
+  return moved;
+}
 function bpCents(notes){
   for(const nt of notes){
     if(!nt.bp) continue;
@@ -5855,6 +5884,15 @@ const TEN_KNOWN=0.6, TEN_BACK=3, TEN_PASS=1.5, TEN_VOTE=2, SUB_TOL=35;   // SUB_
    the intervals as a scale in them plays them - thirds major and minor alike, sixths alike, tenths alike; a fourth,
    a fifth. Not seconds, which a ringing note makes, nor octaves, which have their own (octPassage). */
 const PASS_WIN=1;
+/* Nor across a rest: LV.fr counts sounding frames only, so a pair held before a half-second rest still made the next
+   note "the next pair of the passage" - its first frame's partner counted double and was taken up at once, a wrong
+   pair on the ruler (2026-12-15: real cello notes after a pair, 0.15-0.2 s each). A silence this long ends it. */
+const PASS_GAP=0.25;
+/* A bow's first frames after a rest: the partials are still growing, and the partner search named a different note
+   nearly every frame - a third under, a fourth under, an octave - one of which got its votes in first and was taken
+   up, a wrong pair on the ruler for 0.1-0.2 s before the right one (2026-12-15: a third of real cello notes). Their
+   votes are not counted. */
+const ONSET_REST=0.1, ONSET_N=4;
 /* How far the 4th, 6th and 8th partials of f stand over the odd ones either side, off a frame's peaks (partnerOf): about
    1 for one string, 2 and more with a louder voice an octave up. Its fundamental is left out, which on a low string
    can all but vanish and make any second partial look lifted. NaN with too few partials to tell. */
@@ -5878,6 +5916,7 @@ function ivClass(st){ return st===3||st===4? 3 : st===8||st===9? 6 : st===15||st
    - and from there on none was taken. (2026-11-21: cello scales at 240 a minute on the bench.) */
 const PASS_FRESH=1.5, PASS_NOW=0.2;
 const EV_KEEP=true;    // a new note keeps the evidence for pairs holding it (liveFrame)
+const NOTE_BLIP=0.12;  // seconds: a note left this soon was the start of the pair, not a note played (lvNoteTo)
 function justPlayed(o){
   return o===LV.prevNote&&LV.fr-LV.prevFr<PASS_FRESH*LV_HZ||LV.m1h.slice(-Math.round(PASS_NOW*LV_HZ)).includes(o);
 }
@@ -5886,8 +5925,16 @@ function passSeen(Q){
   const k=Q.lo+"/"+Q.hi;
   if(LV.seenK!==k){ LV.seen0=LV.seen1||null; LV.seen1=Q; LV.seenK=k; }
 }
+/* Is pair P begun from a rest (PASS_GAP) a moment ago (REST_FRESH s), the notes tracked since nearly all its own */
+const REST_FRESH=0.6;
+function fromRest(P){
+  const n=LV.fr-(LV.gapFr??-1e9)+1;
+  // not an octave: a single note's own second partial makes one, and the octave tests (octPassage) need their time
+  if(!INSTR.manyPart||P.hi-P.lo===12||n>REST_FRESH*LV_HZ||n>LV.m1h.length) return false;
+  const R=LV.m1h.slice(-n); return R.filter(m=>m===P.lo||m===P.hi).length>=R.length*0.75;
+}
 function inPass(lo,hi){
-  if(!(INSTR.manyPart&&LV.passIv!=null&&LV.fr-LV.passFr<PASS_WIN*LV_HZ&&ivClass(hi-lo)===LV.passIv)) return false;
+  if(!(INSTR.manyPart&&LV.passIv!=null&&LV.fr-LV.passFr<PASS_WIN*LV_HZ&&ivClass(hi-lo)===LV.passIv)||LV.gapFr>LV.passFr) return false;
   const S1=LV.seen1, P= S1&&S1.lo===lo&&S1.hi===hi? LV.seen0 : S1||LV.passPair;
   const m1=LV.m1h[LV.m1h.length-1], other= m1===lo? hi : lo;
   if(P&&(P.lo===lo||P.lo===hi||P.hi===lo||P.hi===hi)) return false;
@@ -7997,7 +8044,13 @@ function drawIdle(){}
    A pair is let go only once a voice has gone quiet for a while, so a bow
    change or a missed frame does not drop it. */
 const DS_ON=2.5;                 // evidence before a pair is taken up
-const DS_TENT=1;                 // evidence before one is shown, faintly, as possible
+const DS_TENT=1;                 // evidence for a partner to count as known (partnerOf)
+/* The faint pair on the ruler (2026-12-15: the user saw it jump about). At a bow's start the partner search names a
+   different note nearly every frame, and each was shown, faintly, and stayed while its evidence ran down - a quarter
+   second after the last vote for it. Now a pair is shown faintly only with two votes or so behind it (TENT_MIN), one
+   of them in the last few frames (TENT_FRESH), and the one shown stays unless another is clearly ahead of it
+   (TENT_LEAD). On real cello notes the ruler showed a wrong pair over 98% of single notes' starts. */
+const TENT_MIN=1.5, TENT_FRESH=3, TENT_LEAD=0.6;
 const DS_DECAY=0.9;              // per frame: evidence halves in about 130 ms
 const DS_DROP=8;                 // frames without both voices before a pair is let go
 const DS_STALE=1;                // seconds a pair may go unconfirmed before it is let go
@@ -8006,6 +8059,7 @@ const DS_HELD=1;                 // seconds a pair is held before a fading voice
 const DS_STALE_OCT=0.5;          // the same for an octave, whose upper voice never goes quiet
 const VOICE_MIN=0.03;            // a voice is sounding with a partial this loud
 const DS_FADE=8;                 // dB/s one voice may fade faster than the other
+const FADE_HOLD=0.3, FADE_HELD=16;   // s held, and the dB/s allowed after it (fading)
 const DS_BAL=18;                 // dB the quieter voice may sit under the louder
 const DS_BAL_OCT=24;             // the same for an octave's top voice
 const DS_BAL_IMP=24;             // the same for a third, a fourth or a sixth
@@ -8141,13 +8195,15 @@ function liveSecond(f1,aref,on){
   if(LV.m1h.length>DS_RECENT*LV_HZ) LV.m1h.shift();
   // In a passage of tenths (one held a moment ago, TEN_PASS) the next tenth is expected: its votes count TEN_VOTE, so
   // it is taken up on two frames that agree rather than three or more. Not the one held (its evidence is not let run up).
-  const tenPass= LV.fr-(LV.tenFr??-1e9)<TEN_PASS*LV_HZ;
+  const tenPass= LV.fr-(LV.tenFr??-1e9)<TEN_PASS*LV_HZ&&!(LV.gapFr>LV.tenFr);
   // The same in a passage of any one interval (thirds, fourths, fifths, sixths: inPass): the next pair of the kind
   // just held is expected, and counts double. A note ringing on from the pairs before makes a second or a fourth with
   // the next one of the scale, never the passage's own interval. (2026-11-21: cello scales in thirds on the bench, each
   // pair shown 140-340 ms in - after half of a quick note - waiting out a ring that could not be there.)
   // w: a vote's own weight, from a caller that knows the pair is expected (octPassage)
   const vote=(lo,hi,w)=>{ const k=lo+"/"+hi, held0= LV.pv&&LV.pv.lo===lo&&LV.pv.hi===hi;
+    if(LV.fr-(LV.onFr??-1e9)<ONSET_N) return;   // a bow's first frames (ONSET_N)
+    (LV.evAt||(LV.evAt={}))[k]=LV.fr;
     LV.ev[k]=(LV.ev[k]||0)+(!held0&&(w||tenPass&&(hi-lo===15||hi-lo===16)||inPass(lo,hi))? w||TEN_VOTE : 1); };
   // partners with some evidence already, for the tenths' lower bar (partnerOf)
   const known=[]; for(const k in LV.ev) if(LV.ev[k]>=DS_TENT||LV.pv&&k===LV.pv.lo+"/"+LV.pv.hi){ const [a,b]=k.split("/").map(Number); if(a===m1) known.push(b); else if(b===m1) known.push(a); }
@@ -8247,16 +8303,21 @@ function liveSecond(f1,aref,on){
     };
     LV.quickFade= INSTR.quickFade? quick(FADE_QUICK_N) : false;
     LV.midFade= INSTR.quickFade? quick(FADE_MID_N) : null;
-    if(!LV.fadeKnown||Math.abs(sl-sh)<=DS_FADE) return false;
+    // A pair held a moment (FADE_HOLD) has already passed the quick read: two bowed strings swell and fade a little
+    // apart, and at DS_FADE real pairs were dropped half a second in and taken up again, the ruler going single and
+    // back (2026-12-15: two of three real cello pairs). Held, only a voice falling away fast is a ring.
+    const hold= LV.pv&&LV.pv.lo===P.lo&&LV.pv.hi===P.hi&&LV.fr-LV.pvFr0>=FADE_HOLD*LV_HZ, lim= hold? FADE_HELD : DS_FADE;
+    if(!LV.fadeKnown||Math.abs(sl-sh)<=lim) return false;
     // Only a voice falling away is a ring. One rising is a string just added,
     // and counted as fading it dropped the pair a third of a second in.
-    return !INSTR.quickFade||Math.min(sl,sh)<-DS_FADE*0.5;
+    return !INSTR.quickFade||Math.min(sl,sh)<-lim*0.5;
   };
 
   // The pair in question - the one held, or else the best supported - is
   // read every frame, so its voices' levels have a history to judge by.
   const Q= LV.pv || (bk? pairOf(bk) : null);
   const rq= Q? readPair(Q) : null, fade= Q? fading(Q,rq) : false;
+  LV.fadeNow=fade;   // for the debug log
   if(Q&&rq.both&&!fade&&(LV.pv||bs>=DS_ON)) passSeen(Q);
 
   // Take up the best-supported pair once it has the evidence and both of its
@@ -8291,7 +8352,10 @@ function liveSecond(f1,aref,on){
                  // waiting out the read.)
                  ||INSTR.manyPart&&P.hi-P.lo===12&&m1===P.hi&&LV.quickFade===null&&!LV.m1h.includes(other)&&!INSTR.open.includes(other)
                  // and the next pair of a passage in one interval (inPass), unless it is already seen to be fading
-                 ||inPass(P.lo,P.hi)&&LV.quickFade!==true;
+                 ||inPass(P.lo,P.hi)&&LV.quickFade!==true
+                 // and a pair begun from a rest, with nothing else played since: there is no note before it to be
+                 // ringing on, and the quick read held it back 0.16 s (2026-12-15: real cello pairs 0.4 s to show)
+                 ||fromRest(P)&&LV.quickFade!==true;
     const tailOk= !left||LV.fadeKnown||LV.midFade===false||LV.octLine===bk;
     // Nor a second whose other note was itself played a moment ago: that is
     // the note before still ringing under a step of the melody. On twenty
@@ -8322,23 +8386,31 @@ function liveSecond(f1,aref,on){
     // Not a proven octave, though: its top voice is read off the partials it
     // shares with the bottom one, and they swell and fade against each other
     // as the strings drift, which reads as one voice dying away.
-    const proven= LV.pv.hi-LV.pv.lo===12&&m1===LV.pv.lo&&octProven(m1);
+    // Nor one that has shown itself on this note (octSeen) while its even partials still stand over the odd ones
+    // (OCT_SOFT): the voice and fade reads lost an octave in tune every half second, the ruler flickering between the
+    // pair and its notes (2026-12-15: a player's A flat octaves, held 64% of the time).
+    const octLift= LV.pv.hi-LV.pv.lo===12&&m1===LV.pv.lo&&LV.octSeen&&LV.octHK===held&&LV.octRunFr===LV.fr&&LV.octRun>=OCT_SOFT;
+    const proven= LV.pv.hi-LV.pv.lo===12&&m1===LV.pv.lo&&octProven(m1)||octLift;
     // A pair held a second or more has shown itself bowed; a voice merely
     // dipping is then given twice as long before it counts as dying away.
     // Not an octave, which has its own test for that (octProven).
-    const sounding= rd.both&&(m1===LV.pv.lo||m1===LV.pv.hi);
+    const sounding= (rd.both||octLift)&&(m1===LV.pv.lo||m1===LV.pv.hi);
     if(sounding&&!(LV.pv===Q&&fade&&!proven)) LV.pvMiss=0;
     else LV.pvMiss+= sounding&&LV.pv.hi-LV.pv.lo!==12&&LV.fr-LV.pvFr0>=DS_HELD*LV_HZ? 0.5 : 1;
     // An octave needs fresh evidence sooner: its upper voice sits on the lower
     // note's second partial, so to the voice check it never goes quiet at all.
     const stale=(LV.pv.hi-LV.pv.lo===12? DS_STALE_OCT : DS_STALE)*LV_HZ;
     if(LV.pvMiss>=DS_DROP||(LV.fr-LV.pvLast)>stale) dropSecond();
-  }else if(Q&&bs>=DS_TENT&&!fade){
-    // not yet sure: shown faintly, so a pair can be seen arriving
-    if(rq.lo||rq.hi){
-      LV.tent=Q;
-      LV.tr={lo: rq.lo? rq.lo.cents : NaN, hi: rq.hi? rq.hi.cents : NaN};
-    }
+  }else{
+    // not yet sure: shown faintly, so a pair can be seen arriving (TENT_MIN)
+    const fresh=k=> LV.fr-((LV.evAt&&LV.evAt[k])??-1e9)<=TENT_FRESH, sh=LV.tentK;
+    let T= Q&&bs>=TENT_MIN&&!fade&&fresh(bk)? Q : null;
+    if(sh&&sh!==bk&&(LV.ev[sh]||0)>=TENT_MIN&&fresh(sh)&&bs<(LV.ev[sh]||0)+TENT_LEAD) T=pairOf(sh);
+    const rt= T&&T===Q? rq : T? readPair(T) : null;
+    if(T&&(rt.lo||rt.hi)){
+      LV.tent=T; LV.tentK=T.lo+"/"+T.hi;
+      LV.tr={lo: rt.lo? rt.lo.cents : NaN, hi: rt.hi? rt.hi.cents : NaN};
+    }else LV.tentK=null;
   }
 }
 /* One voice of a pair, read off its own partials: where they sit against the
@@ -8487,6 +8559,7 @@ function octPassage(mag,binHz,half,mx,f1,m1,m2,wobbled,vote){
   const off= ov.length>=8? Math.abs(ov[(ov.length-1)>>1]) : NaN;
   const v=LV.octR.filter(isFinite).sort((a,b)=>a-b);
   const run= v.length>=3? v[(v.length-1)>>1] : NaN;
+  LV.octRun=run; LV.octRunFr=LV.fr;   // for holding an octave (liveSecond: octLift)
   // beside the octave before, two frames are enough to go on: a third came after half a quick note had gone
   const runC= v.length===2? (v[0]+v[1])/2 : run;
   const shows= m2===m1+12||wobbled||run>INSTR.octRatio||run>=OCT_SOFT&&octBeat(LV.octB,OCT_N*0.6)>=OCT_BEAT||off>=OCT_OFF;
@@ -8548,7 +8621,9 @@ function octPassage(mag,binHz,half,mx,f1,m1,m2,wobbled,vote){
   // much as an octave does, so it is let go at once. Higher up some of their
   // octaves sit on one curve too, and it proves nothing.
   if(!shows&&off<OCT_FLAT&&m1<=OCT_LOW){
-    if(oct&&m1===P.lo){ LV.octNo=P.lo+"/"+P.hi; dropSecond(); }
+    // but not one that has shown itself on this note (octSeen): an octave in tune sits on that curve too, and was
+    // dropped and taken up again every half second, the ruler flickering (2026-12-15: a player's A flat octaves)
+    if(oct&&m1===P.lo&&!LV.octSeen){ LV.octNo=P.lo+"/"+P.hi; dropSecond(); }
     return;
   }
   if(LV.octNo===m1+"/"+(m1+12)) return;
@@ -8647,7 +8722,7 @@ function dsAuto(voiced){
   return A.on;
 }
 function dropSecond(){
-  LV.pv=null; LV.pvMiss=0; LV.ev={}; LV.tent=null; LV.tr=null;
+  LV.pv=null; LV.pvMiss=0; LV.ev={}; LV.tent=null; LV.tentK=null; LV.tr=null;
   LV.sec=null;
 }
 /* For the debug log: the strongest peaks of a frame, as [Hz, height]. */
@@ -8949,6 +9024,9 @@ function liveFrame(){
   // the room itself, and its faint tones went down as faint notes (2026-12-07: 48 in 30 s of the user's room).
   let voiced= p.f0>0 && (p.ap<0.30 && p.rms>Math.max(LV.peak*0.05,LIVE_FLOOR) || p.ap<LV_CLEAN_AP && p.rms>Math.max(LV.peak*LV_CLEAN_LO,LIVE_FLOOR));
 
+  // a rest (PASS_GAP): the sounding frame it ended at
+  // and a bow's first frames after any rest (ONSET_REST): the frame the note began at (ONSET_N)
+  if(voiced){ const u=LV.unv||0; if(u>=PASS_GAP*LV_HZ) LV.gapFr=LV.fr+1; if(u>=ONSET_REST*LV_HZ) LV.onFr=LV.fr+1; LV.unv=0; } else LV.unv=(LV.unv||0)+1;
   const aref=S.arefLive(), search= DS_MODE==="on"||dsAutoOn();
   let cents=NaN, midi=NaN, c2=NaN, f0=p.f0;
   if(voiced){
@@ -8976,7 +9054,7 @@ function liveFrame(){
   // m, mh, ml: the pitch itself (fractional MIDI), for the lanes view
   const hc= P? hi : cents;   // the pitch itself: the lanes draw it against the key (warpMidi)
   const mh= isFinite(hc)&&hiM!==null? hiM+hc/100 : NaN, ml= isFinite(lo)&&loM!==null? loM+lo/100 : NaN;
-  { const H0={t,cents,c2,hi,lo,db,m:voiced? midi : NaN,mh,ml,v:voiced||!!LV.pv,tent:!LV.pv&&!!LV.tent};
+  { const H0={t,cents,c2,hi,lo,db,m:voiced? midi : NaN,mh,ml,v:voiced||!!LV.pv,tent:!LV.pv&&!!LV.tent,pv:!!LV.pv};
     LV.hist.push(H0); const A=LV.hall||(LV.hall=[]); if(A.length<400000) A.push(H0); }   // all of it, for playing the take back (lvPlayRuler)
   const cut=t-LV_SPAN-1;
   while(LV.hist.length && LV.hist[0].t<cut) LV.hist.shift();
@@ -9161,8 +9239,11 @@ function lvNoteTo(n,t){
         // it is kept, so the pair is not built up again from nothing a few frames after it began. Not for a pair
         // whose other note is the note just played (justPlayed), still ringing - on Bach's suites, kept, it put a
         // pair over single notes a fifth more often.
+        // Nor when the note left was only read for a moment as the bow began (the pair's other note, heard first):
+        // that is the pair arriving, not a note ringing on (2026-12-15: real cello pairs built up twice, 0.35 s to show).
+        const blip= LV.prevDur!=null&&LV.prevDur<NOTE_BLIP;
         const keep= INSTR.manyPart&&EV_KEEP? Object.entries(LV.ev).filter(([k])=>{ const [a,b]=k.split("/").map(Number);
-          return (a===n||b===n)&&!justPlayed(a===n? b : a); }) : [];
+          return (a===n||b===n)&&(blip||!justPlayed(a===n? b : a)); }) : [];
         dropSecond();
         for(const [k,v] of keep) LV.ev[k]=v;
 }
@@ -10072,6 +10153,10 @@ async function analyze(buf,stay){
   await tick(true);
   if(joinPairs(S.notes,midi,frames,x,fftD,reD,imD,hannD))
     await measureNotesA(S.notes,midi,frames,x,fftD,reD,imD,hannD);
+  if(S.takeLive&&liveOctDown(S.notes,midi,frames,S.takeLive)){
+    await measureNotesA(S.notes,midi,frames,x,fftD,reD,imD,hannD);
+    if(S.bpUsed) bpCents(S.notes);
+  }
   // read in double stops: matched on both voices, for the name, the key and
   // a wrong voice - the notes themselves stay as read
   if(XP_USE&&!S.xOff&&dsAna()&&S.notes.length){
@@ -10498,7 +10583,7 @@ function laneLabelW(c,m,ct){
    trained pitch model heard it too, over the next moment (laneSf) - the
    model reads every 16 ms, and its readings come a little after the sound.
    Returns {t,v,k} points, in time order. */
-const LANE_HYS=0.75, LANE_STABLE=0.08, LANE_BREAK=0.06;
+const LANE_HYS=0.75, LANE_STABLE=0.08, LANE_BREAK=0.06, LANE_PR_MIN=2;
 const LANE_SF_MIN=2;             // frames a quick note the model vouches for must hold
 const LANE_SF_N=3;               // readings of the model on that note that vouch for it
 const LANE_SF_WAIT=0.1;          // s after the note those readings may come in
@@ -10516,6 +10601,9 @@ function laneTrack(key,faint,hist,tmax){
   const flush=end=>{
     if(!seg.length) return;
     if(seg[seg.length-1].t-seg[0].t>=LANE_STABLE) put(seg);
+    // a held pair's two lines: it was vouched for before it was taken up, and waiting out LANE_STABLE as well put
+    // both notes on the ruler 0.1 s after the pair itself (2026-12-15)
+    else if(key!=="m"&&seg.length>=LANE_PR_MIN&&seg.every(q=>q.hp)) put(seg);
     else if(key==="m"&&seg.length>=LANE_SF_MIN&&laneSf(seg)) put(seg);
     else if(key==="m"&&laneExpected(seg,ns)) put(seg);
     else{
@@ -10535,7 +10623,7 @@ function laneTrack(key,faint,hist,tmax){
     if(!p.v||!isFinite(v)||(key==="m"? faint : !!p.tent!==faint)) continue;
     const nk= isFinite(k)&&Math.abs(v-k)<LANE_HYS? k : Math.round(v);
     if(nk!==k||p.t-lastT>LANE_BREAK){ flush(); k=nk; }
-    seg.push({t:p.t,v,k,pr:!p.tent&&(isFinite(p.mh)||isFinite(p.ml))}); lastT=p.t;
+    seg.push({t:p.t,v,k,pr:!p.tent&&(isFinite(p.mh)||isFinite(p.ml)),hp:!!p.pv}); lastT=p.t;
   }
   flush(true);
   const r= key==="m"? laneSfOver(out) : out;
@@ -10620,6 +10708,19 @@ const LANE_LH_MAX=34;           // px a lane may be at most
    (LV.fix, see preFix): its notes in place of the live readings up to where
    it has got to, the live readings after. */
 const LANE_FIX_SHOW=false;   // notes already drawn are not redrawn: the fix still runs for Analyze
+/* The ruler's heads: each line's note now - its last point, or a note just starting (pend) - to be shown while under
+   0.2 s old. A pair's lower line ends with the pair: it had stayed its 0.2 s beside the next note, a pair on the ruler
+   that was not being played (2026-12-15). (Histories without the flag - an analysed take's - as before.) */
+function laneHeads(tracks,keys,H){
+  const last=H&&H[H.length-1], noLo= keys.length===2&&!!last&&last.v&&last.pv===false;
+  return tracks.map((t,i)=>{ if(noLo&&i===1) return null; const pd=t.pend, q=t[t.length-1];
+    // a pair just let go: its top line is old - the bottom note sounding on is shown at once, anything else when its
+    // own line has it (the top note was shown alone for 0.1 s each time an octave was let go, 2026-12-15)
+    if(noLo&&i===0&&q&&q.hp&&!(pd&&pd[0].t>q.t)&&isFinite(last.mh)&&Math.round(last.mh)!==q.k){
+      const lo=tracks[1]&&tracks[1][tracks[1].length-1];
+      return lo&&lo.hp&&Math.round(last.mh)===lo.k? {t:last.t,v:last.mh,k:lo.k} : null; }
+    return pd&&(!q||pd[0].t>q.t)? {...pd[pd.length-1],pend:1} : q; });
+}
 function laneFix(key,tr,src){
   const F=LANE_FIX_SHOW&&!src&&key==="m"&&LV&&LV.fix;
   if(!F) return tr;
@@ -10775,8 +10876,8 @@ function drawLanes(cv,keys,src,opt){
   else{ c.beginPath(); c.moveTo(NOWX+0.5,0); c.lineTo(NOWX+0.5,h); c.stroke(); }
   c.restore();
   // the column's pitch now: a short bar on its height up to the now line, lit in its cents colour
-  if(NOW0) for(const t of tracks){
-    const pd=t.pend, q=t[t.length-1], hd= pd&&(!q||pd[0].t>q.t)? {...pd[pd.length-1],pend:1} : q;
+  const HD=laneHeads(tracks,keys,HW);
+  if(NOW0) for(const hd of HD){
     if(!hd||now-hd.t>=0.2) continue;
     const ct=(hd.v-hd.k)*100, y=Y(hd.v), col="rgb("+CBAND[centsBand(ct)].rgb+")";
     c.save(); if(hd.pend) c.globalAlpha=0.5;
@@ -10787,7 +10888,7 @@ function drawLanes(cv,keys,src,opt){
   // the heads: each note being played and its cents, beside the now line -
   // a pair's upper note labelled above its line and the lower one below
   // (a note just starting stands in for the last one, faint)
-  const hds=tracks.map(t=>{ const pd=t.pend, q=t[t.length-1]; return pd&&(!q||pd[0].t>q.t)? {...pd[pd.length-1],pend:1} : q; }).filter(q=>q&&now-q.t<0.2).sort((a,b)=>b.v-a.v);
+  const hds=HD.filter(q=>q&&now-q.t<0.2).sort((a,b)=>b.v-a.v);
   c.font=`600 ${fsPx(19)}px "EB Garamond",Georgia,serif`;
   c.lineJoin="round";
   hds.forEach((hd,i)=>{
