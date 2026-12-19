@@ -563,16 +563,23 @@ html.novc .vcrow{display:none!important}   /* no voice commands on a phone */
    does not shift sideways between a tab that scrolls and one that does not */
 html{scrollbar-gutter:stable}
 .hdgear{position:absolute;z-index:5;top:22px;right:21px}
+/* the reference A, just left of the gear and on its line */
+.hdref{position:absolute;z-index:5;top:22px;right:63px;height:38px;align-items:center;gap:5px;white-space:nowrap}
+.hdref label{font-size:calc(16px*var(--fs));color:var(--ink2);cursor:text}
+.hdref input{font-size:calc(16px*var(--fs));cursor:text}
+.hdref input:hover{border-bottom-color:var(--amber)}
+.hdref span{font-size:calc(13px*var(--fs))}
 /* a newer version kept for next time: offered at the foot of the screen, over everything */
 #updNote{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;
   padding:8px 10px 8px 16px;background:var(--bar);border:1px solid var(--line2);border-radius:var(--r);box-shadow:0 4px 14px rgba(0,0,0,.3);
   color:var(--ink);font-size:calc(15px*var(--fs));white-space:nowrap}
 #updNote[hidden]{display:none}
 #updNote .btn{padding:5px 12px}
-.app .bar{padding-right:79px}
+.app .bar{padding-right:149px}
 @media (max-width:900px){
   .hdgear{top:16px;right:9px}
-  .app .bar{padding-right:67px}
+  .hdref{top:16px;right:49px}
+  .app .bar{padding-right:133px}
 }
 /* bare icons in the gear's colour, lit the way the gear is on hover */
 .ib{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;
@@ -1730,7 +1737,6 @@ canvas{display:block;width:100%}
 .stp>input:focus{outline:none;border-color:var(--amber-d)!important}
 [data-theme="light"] .stp>input{box-shadow:0 1px 2px rgba(60,40,20,.18)}
 /* Reference A: the number in its window, Hz after */
-.stp>#aref{width:4.6ch!important;font-size:calc(19px*var(--fs));padding:3px 4px;color:var(--amber)}
 .roin{align-items:center}
 .stp>#fsIn{height:34px}
 .stp>.mtsubn{width:64px;height:46px}   /* the stepper no taller than the box it replaced */
@@ -2040,7 +2046,11 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   /* the three tabs and the gear on one line */
   .tabs button{margin:0 8px}
   .tabs button:first-child{margin-left:0}
-  .hdgear{right:5px}
+  .hdgear{right:5px;top:10px}
+  /* no room beside the gear for the tabs and the field: the number alone, under the gear */
+  .hdref{top:44px;right:5px;width:38px;height:auto;justify-content:center}
+  .hdref label,.hdref span{display:none}
+  .hdref input{font-size:calc(12.5px*var(--fs));text-align:center;padding:0}
   .app .bar{padding-right:52px}
 }
 #vcSel[hidden]{display:none!important}   /* the switch shows it; its buttons only kept for the code */
@@ -2153,13 +2163,6 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
         <button type="button" data-v="equal" aria-pressed="true" title="Both notes against the piano's tuning">Piano</button>
       </div>
     </div>
-    <div class="setrow">
-      <div><label class="setl" for="aref">Reference A</label></div>
-      <div class="roin">
-        <div class="stp" data-step="1"><button type="button" class="stpb" data-d="-1" aria-label="One hertz lower"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button><input type="number" id="aref" class="tab amber" value="440" min="330" max="500" step="0.1" aria-label="Reference A in hertz"><button type="button" class="stpb" data-d="1" aria-label="One hertz higher"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button></div>
-        <span>Hz</span>
-      </div>
-    </div>
     <div class="setfoot">
       <button type="button" class="btn tutb" id="tourGo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5a4 4 0 0 0-2.4 7.2c.5.4.7.9.7 1.5v.6h3.4v-.6c0-.6.2-1.1.7-1.5A4 4 0 0 0 10 5z"/><path d="M8.4 16.3h3.2M8.9 18h2.2"/><path d="M8.3 8.3a1.9 1.9 0 0 1 1.5-1.4"/><g class="ray"><circle cx="10" cy="1.6" r=".95"/><circle cx="4.6" cy="3.6" r=".95"/><circle cx="15.4" cy="3.6" r=".95"/><circle cx="2.4" cy="8.8" r=".95"/><circle cx="17.6" cy="8.8" r=".95"/></g></svg>Tutorial</button>
     </div>
@@ -2168,6 +2171,8 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
 <div class="wrap"><div class="app">
 <!-- The settings gear, one for every tab: outside the screens, so it stays
      put and never fades as they change. -->
+<!-- The reference A beside the gear: typed into straight away, no trip to the settings. -->
+<div class="hdref roin" title="Reference A: click to type a new value"><label for="aref">A</label><input type="number" id="aref" class="tab" value="440" min="330" max="500" step="0.1" inputmode="decimal" aria-label="Reference A in hertz"><span>Hz</span></div>
 <button type="button" class="gear hdgear" id="setOpen" aria-label="Settings" title="Settings" aria-haspopup="dialog">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
 </button>
@@ -4476,7 +4481,8 @@ function* measureNotesG(notes,midi,frames,x,fft,re,im,hann0){
     // only where the note fills the spectrum's window (noteSpec: 93-371 ms) - else its neighbours are in it too
     // and not in a note under BP_CTR_MIN s: on the user's fast takes (2026-11-28) its 0.1-0.25 s notes read further off
     // from their partials than from the tracker, 30 cents or more on 69 notes against 54
-    if(NOTE_PART&&nt.dur>=BP_CTR_MIN&&core.length>=4&&noteSpecN(S.aref*Math.pow(2,(nt.target-69)/12),nt.dur)){
+    nt.vpp=vibPP(cents,fsP);
+    if(NOTE_PART&&nt.vpp<VIB_WIDE_PP&&nt.dur>=BP_CTR_MIN&&core.length>=4&&noteSpecN(S.aref*Math.pow(2,(nt.target-69)/12),nt.dur)){
       const st= core.length>60? 2 : 1, fT=S.aref*Math.pow(2,(nt.target-69)/12), pc=[];
       let e=fT*Math.pow(2,clamp(nt.cents,-60,60)/1200);
       for(let q=0;q<core.length;q+=st){
@@ -4833,6 +4839,17 @@ function lineFit(a){
    over exactly one cycle at a time the swing cancels, and the median of those averages is the centre. Without a
    clear vibrato (3.5-8.5 Hz, the readings' correlation at its period over 0.3, more than 3 cents wide), the median.
    fs: readings a second; NaN readings are bridged. */
+/* A vibrato's swing, peak to peak, in cents (the pitch less its 0.3 s average, as noteCentre). Over VIB_WIDE_PP
+   the partials' spectrum window holds most of a cycle, each partial's peak sits at one end of the swing, where the
+   pitch dwells, and the note read up to 30 cents off; the tracker's cycle average stays within 5 (2026-12-19,
+   known-cents tones: swings to 105 cents read within 4 from the partials, 112-145 cents 7-29 off). */
+var VIB_WIDE_PP=100;
+function vibPP(v,fs){
+  const ok=v.filter(isFinite); if(ok.length<8) return 0;
+  const tr=movAvg(ok,Math.max(3,Math.round(0.3*fs)|1)); let e=0;
+  for(let i=0;i<ok.length;i++) e+=(ok[i]-tr[i])**2;
+  return Math.sqrt(e/ok.length)*2.83;
+}
 function noteCentre(v,fs){
   const ok=v.filter(isFinite);
   if(ok.length<8) return ok.length? median(ok) : NaN;
@@ -6304,7 +6321,7 @@ function showRef(){
   el.value=String(+clamp(parseFloat(el.value)||440,330,500).toFixed(1));
   sizeRef();
 }
-/* The reference A lives in the settings, for every tab. */
+/* The reference A sits in the header beside the gear, for every tab. */
 const REF_IDS=["aref"];
 /* The field is as wide as what is in it, so the unit sits right after the
    number. A decimal point is narrower than a digit, hence the smaller step. */
@@ -15302,7 +15319,7 @@ const LVBG_FINAL=6;
 var LV_PART=true;
 const LVPQ={q:[],busy:false};
 function lvPartQueue(n,x,aref){
-  if(!LV_PART||!x||n.lsc||n.second||n.cP) return;
+  if(!LV_PART||!x||n.lsc||n.second||n.cP||n.vpp>=VIB_WIDE_PP) return;   // a very wide vibrato: the tracker's reading (vibPP)
   n.cP=1; LVPQ.q.push({n,x,aref,lv:LV,g:null});
   if(!LVPQ.busy){ LVPQ.busy=true; lvPartNext(); }
 }
@@ -15337,7 +15354,7 @@ function lvPartRun(dl){
 function lvBgCentsOf(t0,t1,m,midi,voiced,ft,c){
   const ks=[]; for(let k=Math.max(0,Math.ceil((t0*SR-WIN/2)/HOP));ft(k)<t1;k++) ks.push(k);
   const cut=Math.floor(ks.length*0.15), core= ks.length>=7? ks.slice(cut,ks.length-cut) : ks;
-  lvBgCentsOf.src=null;
+  lvBgCentsOf.src=null; lvBgCentsOf.vpp=0;
   // the tracker's frames once they reach past the note's middle: those within 0.9 of the note, then those within
   // half a semitone of their own median - a note well off its semitone, or a wide vibrato, is still the note - and
   // the centre its vibrato swings about (noteCentre). Till then the trained model's 16 ms pitch, coarse (2026-12-09:
@@ -15350,7 +15367,7 @@ function lvBgCentsOf(t0,t1,m,midi,voiced,ft,c){
       // read again by later passes till the frames reach LVBG_FINAL s past the note: they are put right for some
       // seconds as more comes (2026-12-09: read once, notes played in tune were up to 12 cents off on the staff and
       // in the totals; their frames 10 s on had them within 2)
-      lvBgCentsOf.src= ft(midi.length-1)>t1+LVBG_FINAL? "yin" : "yin0"; return noteCentre(v,SR/HOP);
+      lvBgCentsOf.src= ft(midi.length-1)>t1+LVBG_FINAL? "yin" : "yin0"; lvBgCentsOf.vpp=vibPP(core.map(k=>voiced[k]&&isFinite(midi[k])&&Math.abs(midi[k]-m)<0.9? (midi[k]-m)*100 : NaN),SR/HOP); return noteCentre(v,SR/HOP);
     }
   }
   const cs=[];
@@ -26320,7 +26337,7 @@ async function lvBgAmtRun(P,L,end,pz){
   // none, and put in by a later pass; read from the sound itself only paused. Read from the sound at once, as they
   // were, they cost up to 24 ms a note on the page and the pitch ruler stuttered (2026-12-07).
   const cq= pz? c : {...c,x:null};
-  const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,cq),cSrc:lvBgCentsOf.src,t0,t1,second:null,key:m+"@"+t0.toFixed(2),
+  const note=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,cq),cSrc:lvBgCentsOf.src,vpp:lvBgCentsOf.vpp,t0,t1,second:null,key:m+"@"+t0.toFixed(2),
     ...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});   // moving the whole way: part of a slide (glideOut)
   // settled: ending a few frames short of the settled readings (a note's end is read from the frames either side)
   const settle= tail? end-0.02 : (f0+fin)*fs-4*fs, N=[];
@@ -26347,7 +26364,7 @@ async function lvBgAmtRun(P,L,end,pz){
   LVS.amtEnd=upto;
   LVS.bgEnd=LVS.bg.reduce((e,n)=>n.lsc? Math.max(e,n.t1) : e,upto);   // the live view's notes not yet read past
   let filled=0;   // cents the trackers had not reached when written
-  for(const n of LVS.bg) if(!n.lsc&&(!isFinite(n.cents)||(n.cSrc!=="yin"&&n.cSrc!=="part"))){ const v=lvBgCentsOf(n.t0,n.t1,n.target,midi,voiced,ft,cq); if(isFinite(v)&&(/^yin/.test(lvBgCentsOf.src)||!isFinite(n.cents))){ n.cents=v; n.cSrc=lvBgCentsOf.src; filled++; if(n.cSrc==="yin") lvPartQueue(n,c.x,c.aref); } }
+  for(const n of LVS.bg) if(!n.lsc&&(!isFinite(n.cents)||(n.cSrc!=="yin"&&n.cSrc!=="part"))){ const v=lvBgCentsOf(n.t0,n.t1,n.target,midi,voiced,ft,cq); if(isFinite(v)&&(/^yin/.test(lvBgCentsOf.src)||!isFinite(n.cents))){ n.cents=v; n.cSrc=lvBgCentsOf.src; n.vpp=lvBgCentsOf.vpp; filled++; if(n.cSrc==="yin") lvPartQueue(n,c.x,c.aref); } }
   // a filled note nothing was heard at - the model's note an octave or a twelfth off what was played (an A4 over a
   // player's D3, a minute on the staff): the note the live reading heard through it, if it heard one plainly
   for(const n of LVS.bg){ if(n.lsc||isFinite(n.cents)||n.t1>(LV&&LV.tNow||0)-0.3) continue;
