@@ -564,22 +564,22 @@ html.novc .vcrow{display:none!important}   /* no voice commands on a phone */
 html{scrollbar-gutter:stable}
 .hdgear{position:absolute;z-index:5;top:22px;right:21px}
 /* the reference A, just left of the gear and on its line */
-.hdref{position:absolute;z-index:5;top:22px;right:63px;height:38px;align-items:center;gap:5px;white-space:nowrap}
-.hdref label{font-size:calc(16px*var(--fs));color:var(--ink2);cursor:text}
-.hdref input{font-size:calc(16px*var(--fs));cursor:text}
+.hdref{position:absolute;z-index:5;top:22px;right:63px;height:38px;align-items:center;gap:7px;white-space:nowrap}
+.hdref label{font-size:calc(22px*var(--fs));color:var(--ink2);cursor:text}
+.hdref input{font-size:calc(22px*var(--fs));cursor:text}
 .hdref input:hover{border-bottom-color:var(--amber)}
-.hdref span{font-size:calc(13px*var(--fs))}
+.hdref span{font-size:calc(17px*var(--fs))}
 /* a newer version kept for next time: offered at the foot of the screen, over everything */
 #updNote{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;
   padding:8px 10px 8px 16px;background:var(--bar);border:1px solid var(--line2);border-radius:var(--r);box-shadow:0 4px 14px rgba(0,0,0,.3);
   color:var(--ink);font-size:calc(15px*var(--fs));white-space:nowrap}
 #updNote[hidden]{display:none}
 #updNote .btn{padding:5px 12px}
-.app .bar{padding-right:149px}
+.app .bar{padding-right:174px}
 @media (max-width:900px){
   .hdgear{top:16px;right:9px}
   .hdref{top:16px;right:49px}
-  .app .bar{padding-right:133px}
+  .app .bar{padding-right:160px}
 }
 /* bare icons in the gear's colour, lit the way the gear is on hover */
 .ib{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;
@@ -2046,12 +2046,19 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   /* the three tabs and the gear on one line */
   .tabs button{margin:0 8px}
   .tabs button:first-child{margin-left:0}
-  .hdgear{right:5px;top:10px}
-  /* no room beside the gear for the tabs and the field: the number alone, under the gear */
-  .hdref{top:44px;right:5px;width:38px;height:auto;justify-content:center}
-  .hdref label,.hdref span{display:none}
-  .hdref input{font-size:calc(12.5px*var(--fs));text-align:center;padding:0}
+  .hdgear{right:5px}
+  .hdref{right:5px}
   .app .bar{padding-right:52px}
+}
+/* a little short of room beside the tabs: no Hz */
+@media (min-width:751px) and (max-width:820px){ .hdref span{display:none} }
+/* no room beside the gear for the tabs and the field: the number alone, under the gear */
+@media (min-width:601px) and (max-width:750px){ .hdref{right:9px} .app .bar{padding-right:67px} }
+@media (max-width:480px),(min-width:601px) and (max-width:750px){
+  .hdgear{top:10px}
+  .hdref{top:44px;width:38px;height:auto;justify-content:center}
+  .hdref label,.hdref span{display:none}
+  .hdref input{font-size:calc(16px*var(--fs));text-align:center;padding:0}
 }
 #vcSel[hidden]{display:none!important}   /* the switch shows it; its buttons only kept for the code */
 /* ---- Phones ---- */
@@ -2152,7 +2159,7 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
     <div class="setrow">
       <div><span class="setl">Note tuning</span></div>
       <div class="vsel" id="keyTune" role="group" aria-label="Note tuning">
-        <button type="button" data-v="key" aria-pressed="true" title="Each note against its place in the key, as string players tune a line (Pythagorean, by pure fifths from the keynote): a leading tone about 10 cents higher than the piano's, a minor third about 6 lower">By key</button>
+        <button type="button" data-v="key" aria-pressed="true" title="Each note against its place in the key. Leading tones higher, minor thirds lower">By key</button>
         <button type="button" data-v="equal" aria-pressed="false" title="Every note against the piano's tuning">Piano</button>
       </div>
     </div>
