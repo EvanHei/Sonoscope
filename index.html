@@ -2074,7 +2074,17 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
   .pbside{gap:6px}
   .pctl{flex-wrap:wrap;row-gap:8px}
 }
+/* a phone's take: the ruler and its readings fill the screen, the player under them when paused (PHONE) */
+html.phone .railtog,html.phone #pbTune{display:none!important}
+html.phone #vMain.lay2:has(#lvBox.tapbox)>.split:not(#dsSplit){display:flex!important;flex-direction:column;flex:none;height:calc(100svh - 92px)}
+html.phone #vMain.lay2:has(#lvBox.tapbox) .lvside{order:-1;flex:1 1 0;height:auto;min-height:0;margin:6px 14px 10px 10px}
+html.phone #vMain.lay2:has(#lvBox.tapbox)>.split>.pane{display:none;flex:none;height:auto;padding:0 10px 8px!important;box-sizing:border-box}
+html.phone.phone body.lvpz #vMain.lay2:has(#lvBox.tapbox)>.split>.pane{display:flex}
+html.phone #vMain.lay2 #lvBox.tapbox{display:none}
+html.phone .lvplay.shown{height:auto!important}
 @media (max-height:500px) and (orientation:landscape){
+  html.phone #vMain.lay2:has(#lvBox.tapbox)>.split:not(#dsSplit){height:calc(100svh - 56px)}
+  html.phone .bar{min-height:44px;box-sizing:border-box}   /* its tabs were cut off at the top */
   /* a short header */
   .bar{padding:6px 52px 4px 14px;min-height:0}
   .tabs button{padding:5px 0;font-size:calc(15px*var(--fs))}
@@ -2305,11 +2315,19 @@ nav.tabs button[aria-selected="true"]{background:var(--hov);border-color:var(--l
 
 
 <script>
+/* A phone: a touch screen, no mouse, its short side 600 px or less (a tablet has room for the staff). There a take is the
+   pitch ruler alone: no staff is drawn, and nothing that only serves it runs - not the note model, nor the reading of the
+   take while recording and at a pause. ?phone=1 or 0 in the address forces it either way. */
+var PHONE=(function(){ try{
+  var q=new URLSearchParams(location.search).get("phone"); if(q!==null) return q!=="0";
+  return matchMedia("(pointer:coarse)").matches&&!matchMedia("(any-pointer:fine)").matches&&Math.min(screen.width,screen.height)<=600;
+}catch(err){ return false; } })();
 /* The staff, set before the page is first drawn, so the take's buttons do not jump */
 (function(){
   var vm=document.getElementById("vMain"), rc=document.getElementById("rctl"), bar=vm&&vm.querySelector(".bar-r");
   if(!vm||!rc||!bar) return;
   vm.classList.add("lay2");
+  if(window.PHONE) document.documentElement.classList.add("phone");
   var h=document.createElement("i"); h.className="lvslot"; h.id="rctlHome"; rc.parentNode.insertBefore(h,rc);
   bar.appendChild(rc);
 })();
@@ -9262,6 +9280,12 @@ function lvPlayRead(){
   const t=pbPos();
   let lo=0, hi=A.length; while(lo<hi){ const m=(lo+hi)>>1; if(A[m].t<=t) lo=m+1; else hi=m; }
   let i=lo-1; while(i>=0&&lo-i<8&&!A[i].rd) i--;
+  if(PHONE&&lo>0&&!(i>=0&&A[i].rd)){   // a phone, a take opened from a file: its readings are not saved with it, so named from the ruler's pitches
+    const q=A[lo-1], put=(id,v)=>{ const e=$(id), m=Math.round(v), c=(v-m)*100, ok=q.v&&isFinite(v); e.textContent= ok? liveName(m) : ""; e.classList.remove("tent"); noteCol(e,ok? c-keyOffNow(m) : NaN); };
+    if(LV.hallDs==null) LV.hallDs=A.some(h=>h.v&&isFinite(h.ml));   // it has double stops: both notes shown
+    if(LV.hallDs&&!$("dsOn").checked){ $("dsOn").checked=true; try{ setDsView(); }catch(err){} }
+    put("lvNote",q.mh); put("lvNote2",q.ml); return;
+  }
   const h=i>=0&&A[i]; if(!h||!h.rd) return;
   const N= $("lvBox").classList.contains("pzst")&&S.notes? S.notes : lvDrawn(), n=N.find(n=>t>=n.t0&&t<n.t1)||null;
   if(LVP.rd===h&&LVP.rn===n) return;
@@ -9667,14 +9691,15 @@ function lscNotes(){
 const LSC_CENTS=100;
 function lscDraw(){
   if(!LV) return;
-  const pv=lvProv(), last=pv.length? pv[pv.length-1] : null, now=performance.now();
+  if(!PHONE){ const pv=lvProv(), last=pv.length? pv[pv.length-1] : null, now=performance.now();
   const k=LVS.bgRev+"|"+lvDrawn().length+"|"+pv.length+"|"+(last? last.key : "")+"|"+(LV.paused? 1 : 0)+"|"+$("dsOn").checked;
-  if(k!==LV.lscK||now-(LV.lscC||0)>=LSC_CENTS){ LV.lscK=k; LV.lscC=now; lvStaffDraw(lscNotes().map((n,i)=>Object.assign(n,{i}))); }
+  if(k!==LV.lscK||now-(LV.lscC||0)>=LSC_CENTS){ LV.lscK=k; LV.lscC=now; lvStaffDraw(lscNotes().map((n,i)=>Object.assign(n,{i}))); } }
   const N=lscNotes().slice(-LSC_KEEP).map((n,i)=>Object.assign(n,{i}));
   const sig=N.length+"|"+N.slice(-3).map(n=>n.key).join(",");
   if(LV.lsc.drawn===sig) return;
   LV.lsc.drawn=sig;
   LV.lsc.kidx= N.length? staffModel(N,true)[N.length-1].key : null;
+  if(PHONE) lvSumPaint();
 }
 
 /* Analyze: the take is paused, not ended, and what has been recorded so far
@@ -10677,7 +10702,7 @@ function pbExport(){
   const b=$("pbExp");
   // recording: the player's take is up to four seconds behind - pause, then save the whole of it
   if(LV&&!LV.paused){ b.classList.add("wait"); EXP_AFTER=true; pauseLive(); return; }
-  if(LV&&LV.paused&&!(PZA.on||PZA.run)){ b.classList.add("wait"); PZA.wantSave=true; return; }
+  if(LV&&LV.paused&&!PHONE&&!(PZA.on||PZA.run)){ b.classList.add("wait"); PZA.wantSave=true; return; }
   b.classList.remove("wait"); PZA.wantSave=false; $("tkSave").click();
 }
 $("pbExp").onclick=pbExport;
@@ -14827,7 +14852,7 @@ function lvStaffReset(){
 }
 function lvStaffDraw(N){
   const svg=$("lvStaffSvg"), box=$("lvStaffBox");
-  if(!svg||!box||!lay2On()) return;
+  if(PHONE||!svg||!box||!lay2On()) return;
   if(LVS.lv!==LV){ LVS.lv=LV; lvStaffReset(); }
   const Wp=box.clientWidth;
   if(Wp<100) return;
@@ -14994,6 +15019,8 @@ function lvStaffDraw(N){
    and the share within 10 cents */
 function lvSumPaint(N){
   const a=$("lvMean"), b=$("lvIn"); if(!a||!b) return;
+  // a phone: from the notes the live view followed, against the key as the ruler shows them
+  if(PHONE) N= LV&&LV.lsc? LV.lsc.done.map(n=>({t0:n.t0,t1:n.t1,cents:n.cents-keyOffNow(n.target)})) : [];
   const v=N.filter(pscIn).map(n=>n.cents).filter(isFinite);
   a.textContent= v.length? Math.round(v.reduce((s,c)=>s+Math.abs(c),0)/v.length)+" \u00A2" : NA;
   b.textContent= v.length? Math.round(100*v.filter(c=>Math.abs(c)<10).length/v.length)+" %" : NA;
@@ -15021,7 +15048,7 @@ function lvPlaySet(st){ try{ if(PB.rate!==1) pbSetRate(1); }catch(err){} const s
   if(st==="paused"&&$("vMain").classList.contains("rail-full")) railFull(false);
   if(st==="paused"){ PZA.gaveUp=false; }
   if(st==="paused"&&lay2On()){ lvPlayOpen(); pzaTabs(); return; }
-  if(ONE_REC&&st==="run"&&LV&&lay2On()){ try{ pbStop(); }catch(err){} pzaTabs();
+  if(ONE_REC&&!PHONE&&st==="run"&&LV&&lay2On()){ try{ pbStop(); }catch(err){} pzaTabs();
     if((PZA.side||"full")==="full") pzaStaff(false); else if($("lvBox").classList.contains("pzst")) requestAnimationFrame(()=>{ try{ drawStaff(); }catch(err){} }); if(!LVP.open) setTimeout(()=>{ if(LV&&!LV.paused) lvPlayOpen(); },1500); return; }
   if(window.PZA&&curView==="vResults"&&(PZA.on||PZA.run)&&!PZA.final&&LVP.buf){
     setView("vMain"); pzaExit(st); pzaTabs();
@@ -15174,7 +15201,7 @@ function pzaTabs(){
       if(!PZA.on||v==="rhy"&&!RG.ok){ PZA.want=v; pzaWait(v); return; }
       pzaGo(v); });
   }
-  const on=!!(LV&&lay2On()&&!(window.PZA&&PZA.final));   // recording too
+  const on=!!(LV&&lay2On()&&!PHONE&&!(window.PZA&&PZA.final));   // recording too
   t.hidden=!on;
   pzaPad(on);
   if(!on) return;
@@ -15444,7 +15471,7 @@ var ONE_REC=true;   // one Record screen: recording and paused alike
 /* The take read again (pzaStart): paused, always; recording, only for a page that shows the reading (Intonation,
    Rhythm) - on Playback the live staff is what is seen, and reading the whole take over and over beside it starved
    its own pass: 18 notes written in 20 s of a Bach suite instead of 82 (2026-11-28). */
-function pzaLiveRead(L){ return !!L&&(L.paused||ONE_REC&&!!PZA.side&&PZA.side!=="full"); }
+function pzaLiveRead(L){ return !!L&&!PHONE&&(L.paused||ONE_REC&&!!PZA.side&&PZA.side!=="full"); }
 /* The live staff first. While the whole take is read (PZA.run) the live staff's own reader stops, and each read of a
    growing take is longer than the last: read every 4 s while recording, the staff stopped at a dozen notes. So,
    recording, a read starts only once the staff has caught up, and after a rest of twice as long as the last read. */
@@ -15483,6 +15510,8 @@ async function lvPlayOpen(){
   if(!PZA.snap){ PZA.snap={...S}; PZA.snapAt=PB.at; PZA.snapRange=HL.range; }
   PZA.pbuf=buf;
   S.buf=buf; S.dur=buf.duration; LVP.buf=buf; HL.range=null;
+  if(PHONE){ const ts=takeStamp(); S.stamp=ts.file; S.name="Take "+ts.label;   // what Export saves with it (pzaStart, elsewhere)
+    S.liveLog=L.log; S.liveLogSr=L.sr; S.liveLogN=L.dsN; S.liveSeen=L.seen; S.liveDel={buf,list:(L.importDel||[]).slice()}; S.undo=[]; S.pauses=(L.pauses||[]).slice(0,-1); }
   LVP.open=true; LVP.cur=null;
   pbReset();
   if(wasOpen){ PB.at=Math.min(go!=null? go : at0||0,buf.duration); try{ if(go!=null&&PB.at<buf.duration-0.02) pbPlay(); else pbPaint(); }catch(err){}
@@ -15591,7 +15620,7 @@ const LVBG_SETTLE=0.3, LVBG_CTX=2, LVBG_MIN=0.2;
 const LVBG_NR=1024;   // about 12 s: a held note up to about 8 s settles inside one window
 window.lvBgWarmNow=async()=>{ if(lvBgWarm.done||!window.tf) return; lvBgWarm.done=true; await nmRun(window.tf,new Float32Array(LVBG_NR*88*4),LVBG_NR); };
 function lvBgWarm(){
-  if(lvBgWarm.done||!window.tf||typeof nmRun!=="function") return; lvBgWarm.done=true;
+  if(PHONE||lvBgWarm.done||!window.tf||typeof nmRun!=="function") return; lvBgWarm.done=true;
   (window.requestIdleCallback||(f=>setTimeout(f,500)))(()=>{ nmRun(window.tf,new Float32Array(LVBG_NR*88*4),LVBG_NR).catch(()=>{ lvBgWarm.done=false; }); },{timeout:4000});
 }
 // cents off f at time t, from the sound: the strength of the first three partials summed, every 2 cents within 50
@@ -16063,7 +16092,7 @@ new MutationObserver(lvBtnHome).observe($("lvBox"),{attributes:true,attributeFil
   { const side=document.createElement("aside"); side.className="lvside"; side.innerHTML='<div class="lvsl"><canvas id="lvNow"></canvas></div><div class="lvsd"><div class="lvr lvr1"><span class="c0"><i class="lvslot" data-id="lvNote"></i><span class="dsl">&thinsp;/&thinsp;</span><i class="lvslot" data-id="lvNote2"></i></span><div class="st"><span class="lbl">Vibrato rate</span><i class="lvslot" data-id="lvVib"></i></div><div class="st"><span class="lbl">Vibrato depth</span><i class="lvslot" data-id="lvDep"></i></div></div><div class="lvr lvr2"><span class="c0"></span><div class="st"><span class="lbl">Vibrato rate</span><i class="lvslot" data-id="lvVib2"></i></div><div class="st"><span class="lbl">Vibrato depth</span><i class="lvslot" data-id="lvDep2"></i></div></div><div class="lvbtn"><div class="lvr lvsum"><div class="st"><span class="lbl">Average Error</span><b class="num" id="lvMean">-</b></div><div class="st"><span class="lbl">Within 10 &cent;</span><b class="num" id="lvIn">-</b></div></div></div></div>'; $("lvBox").closest(".split").appendChild(side); }
   // the ruler beside the staff drawn again whenever it changes size or comes into view, so it is never stretched
   if(window.ResizeObserver&&$("lvNow")){ let w0=-1,h0=-1; new ResizeObserver(()=>{ const c=$("lvNow"); if(!c||(c.clientWidth===w0&&c.clientHeight===h0)) return; w0=c.clientWidth; h0=c.clientHeight; lvRulerRedo(); }).observe($("lvNow")); }
-  if(!window.VC_PHONE) lvBgWarm();     // the staff's note model built ahead, while idle (not on a phone)
+  if(!window.VC_PHONE&&!PHONE) lvBgWarm();     // the staff's note model built ahead, while idle (not on a phone)
   lvSlots(true);
   try{ localStorage.removeItem("sonoscope.liveDisplay"); localStorage.removeItem("sonoscope.liveDisplayV2"); }catch(err){}
   // the staff box: scrolling up stops it following; back at the end, or the arrow, and it follows again
@@ -16853,7 +16882,7 @@ function tourSteps(){
     {v:"vMain", go:()=>tourTab("full"), el:()=>$("pbTune"), t:"Correct pitch", p:"Hear the take with every note moved exactly in tune."},
     {v:"vMain", el:()=>q(".pbio"), t:"Save and open", p:"Export saves the take. Import it later to keep recording where it ended, or drag and drop the file on the page."},
   ] : [
-    {v:"vMain", el:()=>$("rec"), t:"Record", p:"Pause any time: the take is read, and Record carries on from there."},
+    {v:"vMain", el:()=>$("rec"), t:"Record", p: PHONE? "Pause any time to hear the take. Record carries on from there." : "Pause any time: the take is read, and Record carries on from there."},
   ];
   // a few of the drone's pitches (D6, F#6, A6: near enough its play button to be seen with it), each its own box
   const drPick=()=>{ const b=[...$("drGrid").querySelectorAll("button")]; return [62,66,69].map(i=>b[i]).filter(Boolean); };
@@ -16941,11 +16970,13 @@ async function tourStart(){
   TOUR.from="vMain";
   if(curView!=="vMain") setView("vMain");
   window.scrollTo(0,0);
+  if(!PHONE){   // (a phone shows no notes to explain)
   TOUR.demo=true; try{ await startLive(demoTake()); }catch(err){}
   for(let k=0;k<400&&TOUR.on&&LV&&!(window.PZA&&PZA.on);k++) await new Promise(r=>setTimeout(r,100));
   // the staff written out in full first (its notes come in one by one)
   for(let k=0;k<60&&TOUR.on;k++){ const n=document.querySelectorAll("#lvStaffSvg [data-lk^='n']").length; if(n>=lvDrawn().length&&n>0) break; await new Promise(r=>setTimeout(r,100)); }
   await new Promise(r=>setTimeout(r,900));
+  }
   if(!TOUR.on) return;
   TOUR.steps=tourSteps();
   tourShow(0);
@@ -26317,7 +26348,7 @@ const preIdle=(ms=400)=>new Promise(r=>(window.requestIdleCallback||(f=>setTimeo
 const preSleep=ms=>new Promise(r=>setTimeout(r,ms));
 window.preStart=L=>{
   window.preDrop();
-  if(!PRE_USE||!L.mr) return;
+  if(!PRE_USE||!L.mr||window.PHONE) return;
   const P=PRE={L, x:null, safe:0, fin:false, size:-1, readAt:performance.now(), stillRead:false, done:false, busy:null};
   preLoop(P).catch(err=>{ window.preErr=String(err&&err.stack||err); if(PRE===P) window.preDrop(); });
 };
@@ -26896,7 +26927,7 @@ const bpWarm=()=>{
     PRE_WARM=true;
   }).catch(()=>{});
 };
-if(!window.VC_PHONE) setTimeout(()=>{ (window.requestIdleCallback||(f=>setTimeout(f,0)))(bpWarm,{timeout:4000}); },2500);   // not on a phone: there it froze the page at open
+if(!window.VC_PHONE&&!window.PHONE) setTimeout(()=>{ (window.requestIdleCallback||(f=>setTimeout(f,0)))(bpWarm,{timeout:4000}); },2500);   // not on a phone: there it froze the page at open
 </script>
 <script type="text/plain" id="vosk-lib">/* vosk-browser 0.0.8 (Apache-2.0), patched for Sonoscope: model kept in memory, its bytes handed to the worker (works from a file) */
 (function (global, factory) {
