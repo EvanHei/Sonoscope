@@ -2315,13 +2315,15 @@ html.phone .lvplay.shown{height:auto!important}
 
 
 <script>
-/* A phone: a touch screen, no mouse, its short side 600 px or less (a tablet has room for the staff). There a take is the
+/* A phone: a touch screen, its short side 600 px or less (a tablet has room for the staff). There a take is the
    pitch ruler alone: no staff is drawn, and nothing that only serves it runs - not the note model, nor the reading of the
    take while recording and at a pause. ?phone=1 or 0 in the address forces it either way. */
-var PHONE=(function(){ try{
+function phoneNow(){ try{
   var q=new URLSearchParams(location.search).get("phone"); if(q!==null) return q!=="0";
-  return matchMedia("(pointer:coarse)").matches&&!matchMedia("(any-pointer:fine)").matches&&Math.min(screen.width,screen.height)<=600;
-}catch(err){ return false; } })();
+  return matchMedia("(pointer:coarse)").matches&&Math.min(screen.width,screen.height)<=600
+    &&(!matchMedia("(any-pointer:fine)").matches||/iPhone|iPod|Android.+Mobile/.test(navigator.userAgent));   // a phone with a pen or a mouse is still a phone
+}catch(err){ return false; } }
+var PHONE=phoneNow();
 /* The staff, set before the page is first drawn, so the take's buttons do not jump */
 (function(){
   var vm=document.getElementById("vMain"), rc=document.getElementById("rctl"), bar=vm&&vm.querySelector(".bar-r");
@@ -16846,7 +16848,7 @@ setInterval(vcKeep,2000);
 { let v=null; try{ v=localStorage.getItem(VC_KEY); }catch(err){} if(v!=="off"&&!VC_PHONE) vcSet(true); }   // on unless switched off
 /* ---- The tutorial, from Settings: a sample take opened and read, its tabs clicked through, then the other tools -
    a short line each, only on what is not plain from the screen itself. A take already going is paused and used
-   instead; the sample is put away at the end. ---- */
+   instead; the sample is put away at the end. On a phone no take is opened: it has no written notes to show. ---- */
 // the sample: a short phrase in D, a few notes out of tune, in a steady beat; with the ruler's readings as if recorded
 const DEMO_N=[[50,1,3],[54,.5,-8],[57,.5,12],[62,1,-4],[61,.5,18],[59,.5,-2],  [57,1,6],[54,.5,-14],[55,.5,4],[57,2,-6],
   [59,.5,9],[57,.5,-3],[55,.5,22],[54,.5,-7],[52,1,5],[54,1,-11],  [50,4,2]];   // four bars of 4/4
@@ -16870,11 +16872,11 @@ function demoTake(){
   return {buf,dur:buf.duration,pauses:[],del:[],hall};
 }
 function demoStream(){ return ac().createMediaStreamDestination().stream; }
-var TOUR={on:false,i:0,steps:[],from:null,el:null,demo:false};   // var: startLive asks before this line has run
+var TOUR={on:false,i:0,steps:[],from:null,el:null,demo:false,phone:false};   // var: startLive asks before this line has run
 const tourTab=v=>{ const t=$("pzaTabs"), b=t&&[...t.querySelectorAll("button")].find(x=>x.dataset.v===v&&!x.hidden); if(b) b.click(); };
 const tourPaused=()=>!!(window.PZA&&PZA.on&&LV&&LV.paused);
 function tourSteps(){
-  const take=tourPaused(), q=x=>document.querySelector(x);
+  const take=!TOUR.phone&&tourPaused(), q=x=>document.querySelector(x);
   const T= take? [
     {v:"vMain", go:()=>tourTab("full"), el:()=>$("lvBox"), t:"Notes", p:"Each note shows how many cents sharp (+) or flat (−) it was. Click a note's trash icon to remove a false reading."},
     {v:"vMain", go:()=>tourTab("int"), el:()=>$("rsRail"), t:"Intonation", p:"Notes ranked by their average miss. Tap one to list every time you played it."},
@@ -16882,7 +16884,7 @@ function tourSteps(){
     {v:"vMain", go:()=>tourTab("full"), el:()=>$("pbTune"), t:"Correct pitch", p:"Hear the take with every note moved exactly in tune."},
     {v:"vMain", el:()=>q(".pbio"), t:"Save and open", p:"Export saves the take. Import it later to keep recording where it ended, or drag and drop the file on the page."},
   ] : [
-    {v:"vMain", el:()=>$("rec"), t:"Record", p: PHONE? "Pause any time to hear the take. Record carries on from there." : "Pause any time: the take is read, and Record carries on from there."},
+    {v:"vMain", el:()=>$("rec").offsetParent? $("rec") : $("recPlay"), t:"Record", p: TOUR.phone? "Pause any time to hear the take. Record carries on from there." : "Pause any time: the take is read, and Record carries on from there."},
   ];
   // a few of the drone's pitches (D6, F#6, A6: near enough its play button to be seen with it), each its own box
   const drPick=()=>{ const b=[...$("drGrid").querySelectorAll("button")]; return [62,66,69].map(i=>b[i]).filter(Boolean); };
@@ -16949,7 +16951,7 @@ async function tourShow(i){
 }
 async function tourStart(){
   if(TOUR.on) return;
-  TOUR.on=true; TOUR.i=0; TOUR.from=curView; TOUR.demo=false;
+  TOUR.on=true; TOUR.i=0; TOUR.from=curView; TOUR.demo=false; TOUR.phone=PHONE||phoneNow();   // asked again: the page may have been open before it was phone-sized
   const d=document.createElement("div"); d.className="tour"; d.setAttribute("role","dialog"); d.setAttribute("aria-label","Tutorial");
   d.innerHTML='<svg class="tdim" aria-hidden="true"><path/></svg><div class="tcard"><div class="tn"></div><div class="tt"></div><div class="tp"></div><div class="tb"><button type="button" class="btn tx"><svg class="tbi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Close</button><button type="button" class="btn tbk"><svg class="tbi" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>Back</button><button type="button" class="btn gold tnx">Next<svg class="tbi" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button></div></div>';
   document.body.appendChild(d); TOUR.el=d;
@@ -16959,18 +16961,18 @@ async function tourStart(){
   d.addEventListener("keydown",e=>{ if(e.key==="Escape"){ e.preventDefault(); tourEnd(); } else if(e.key==="ArrowRight"&&!d.querySelector(".tnx").disabled){ e.preventDefault(); tourShow(TOUR.i+1); } else if(e.key==="ArrowLeft"){ e.preventDefault(); tourShow(TOUR.i-1); } });
   window.addEventListener("resize",tourResize);
   // a take to show: the one going (paused), else the sample, opened and read
-  const cd=tourCard(-1,0,"Tutorial","Opening a sample take...",false,true);
+  const cd=tourCard(-1,0,"Tutorial",TOUR.phone? "" : "Opening a sample take...",false,true);
   Object.assign(cd.style,{left:Math.round((innerWidth-cd.offsetWidth)/2)+"px",top:Math.round(innerHeight*0.38)+"px"});
-  // everything going stopped and the take in hand dropped: the tutorial starts clean, on the sample
+  // everything going stopped and the take in hand dropped: the tutorial starts clean, on the sample (a phone opens none, so its take is only paused)
   try{ if(MT.on) mtStop(); }catch(err){}
   try{ if(DR.on) drStop(); }catch(err){}
   try{ pbStop(); }catch(err){}
   try{ $("swReset").click(); $("tmReset").click(); }catch(err){}
-  if(LV) stopLive(false);
+  if(LV&&!TOUR.phone) stopLive(false); else if(LV&&!LV.paused) pauseLive();
   TOUR.from="vMain";
   if(curView!=="vMain") setView("vMain");
   window.scrollTo(0,0);
-  if(!PHONE){   // (a phone shows no notes to explain)
+  if(!TOUR.phone){   // (a phone shows no notes to explain)
   TOUR.demo=true; try{ await startLive(demoTake()); }catch(err){}
   for(let k=0;k<400&&TOUR.on&&LV&&!(window.PZA&&PZA.on);k++) await new Promise(r=>setTimeout(r,100));
   // the staff written out in full first (its notes come in one by one)
