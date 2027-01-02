@@ -4768,14 +4768,43 @@ function amtPartner(ev,m,t0,t1){
   }
   return best;
 }
+/* Whether a take is of double stops, by the note model's notes alone: for one the live view never followed (an imported
+   file), or whose pairs it missed. Two notes begun together (MP_TOGQ) and going on together, no octave: EVP_MIN of them,
+   making up EVP_SHARE of the time played. (2027-01-02: single notes, scales and open strings 0 to 2 pairs, 1% of the time
+   at most; thirds to sixths 84% and up; a Paganini caprice, pairs and single notes by turns, 34%. Bach suites with a chord
+   here and there come to 12%, and read for double stops they took the notes ringing on for second ones: a passage of
+   pairs somewhere in a take is not enough.) */
+const EVP_MIN=6, EVP_SHARE=0.25;
+function evPairsOf(ev){
+  const E=ev.slice().sort((a,b)=>a.t0-b.t0), P=[];
+  for(let i=0;i<E.length;i++) for(let j=i+1;j<E.length&&E[j].t0-E[i].t0<=MP_TOGQ;j++){
+    const a=E[i], b=E[j], lo=Math.min(a.midi,b.midi), hi=Math.max(a.midi,b.midi), o=Math.min(a.t1,b.t1)-b.t0;
+    if(hi-lo<DSA_Q_LO||hi-lo>DSA_SPAN||(hi-lo)%12===0||o<DSA_Q||o<MP_COV*(Math.max(a.t1,b.t1)-a.t0)||!playable(lo,hi)) continue;
+    P.push({t0:a.t0,t1:Math.min(a.t1,b.t1)}); }
+  return P;
+}
+function evPairs(ev,P=evPairsOf(ev)){
+  if(P.length<EVP_MIN) return false;
+  const len=L=>{ let s=0, e=-1; for(const o of L) if(o.t1>e){ s+=o.t1-Math.max(o.t0,e); e=o.t1; } return s; };   // the time they cover, overlaps once
+  return len(P)>=EVP_SHARE*len(ev.slice().sort((a,b)=>a.t0-b.t0));
+}
+/* A quick note is the model's word alone: the live view's pairs lag it, and the spectrum's window holds the note before
+   it too, its string still ringing. Both notes of a pair at five a second often came to just under PAIR_MIN and were
+   written as one, and a single note took the last pair's ringing note for its second (2027-01-02). MP_MIN: s, the shortest
+   note given a partner here. */
+const MP_MIN=0.06;
 function modelPairs(notes,ev,x,frames,fft,re,im,hann){
   for(const nt of notes){
-    if(!(nt.dur>=PAIR_MIN)) continue;
+    if(!(nt.dur>=MP_MIN)) continue;
     const p=amtPartner(ev,nt.target,nt.t0,nt.t1), was=nt.second? nt.second.midi : null;
     // the note's own is an overtone, with the note two octaves under it heard all through (an A flat octave, its 4th
     // partial the loudest): not paired up there, but taken down (liveOctDown)
     if(amtCover(ev,nt.target-24,nt.t0,nt.t1)>=0.8) continue;
-    if(p===null||p===was||was!==null&&amtCover(ev,was,nt.t0,nt.t1)>=0.2) continue;
+    const quick=nt.dur<QP_DUR;
+    if(quick&&p===null&&was!==null&&Math.abs(was-nt.target)%12&&amtCover(ev,nt.target,nt.t0,nt.t1)>=0.5
+      &&!ev.some(e=>e.midi===was&&Math.abs(e.t0-nt.t0)<=MP_TOG)){   // (not one string caught a moment after the other)
+      nt.second=null; nt.multi=false; nt.pairOther=null; nt.secCents=null; nt.secDb=null; nt.ownDb=null; nt.ownPeakDb=NaN; nt.ownSwellDb=NaN; continue; }
+    if(p===null||p===was||!quick&&was!==null&&amtCover(ev,was,nt.t0,nt.t1)>=0.2) continue;
     if(p===nt.target-12) octBelow(nt);
     else if(p===nt.target+12){ nt.octF=S.aref*Math.pow(2,(p-69)/12); octSet(nt); }
     else{ nt.second={f:S.aref*Math.pow(2,(p-69)/12),midi:p,name:noteName(p),cents:0}; nt.multi=true; }
@@ -8982,8 +9011,14 @@ const DSA_KEEP=0.5;             // seconds a pair must hold to keep it split
 const DSA_EXIT=8;               // seconds of single notes before it goes back to one
 const DSA_LEFT=0.5;            // seconds the note just left must have lasted alone to be taken for ringing on (DSA_RING)
 const DSA_RING=2;               // seconds after an open string is left that a pair with it is taken for it ringing on
+/* Quick double stops: at five a second none holds for DSA_SOLID, so a whole passage of them (82 in 25 s, a Paganini
+   caprice) never split the view. They are told by how many there are, and how they change: DSA_QN pairs of at least
+   DSA_QK kinds within DSA_WIN, each held DSA_Q. A third to a tenth, and no octave: what a bright note or its neighbour
+   passes for. On other players' takes none of the single notes or quick scales came to it (2027-01-02). */
+const DSA_Q=0.1, DSA_QN=8, DSA_QK=4, DSA_Q_LO=3;
+const dsaNew=()=>({on:false,fr:0,runs:[],cur:null,solo:0,seen:false});
 function dsAuto(voiced){
-  const A=LV.dsa||(LV.dsa={on:false,fr:0,runs:[],cur:null,solo:0,seen:false});
+  const A=LV.dsa||(LV.dsa=dsaNew());
   const f=++A.fr, P=LV.pv, k= P? P.lo+"/"+P.hi : null;
   const ME=DYN_ME[INSTR.name], quiet= !!ME&&isFinite(LV.lvMed)&&LV.lvMed<ME[OCT_QUIET];
   const lowOct= !!P&&P.hi-P.lo===12&&(P.lo<INSTR.open[1]||quiet)&&!octProven(P.lo);   // not yet shown to be two strings
@@ -9007,17 +9042,20 @@ function dsAuto(voiced){
     const other= P.lo===LV.note? P.hi : P.hi===LV.note? P.lo : null;
     const late= pn!=null&&other!=null&&d%12!==0&&Math.abs(other-pn)<=1&&pn!==LV.note&&(LV.prevDur||0)>=DSA_LEFT
       &&LV.prevFr!=null&&LV.fr-LV.prevFr<DSA_RING*LV_HZ;
-    A.cur={k,s:f,e:f,low:lowOct,w: d>DSA_SPAN||lowOct||ring||late||d<=2&&LV.wide? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
+    A.cur={k,s:f,e:f,d,low:lowOct,w: d>DSA_SPAN||lowOct||ring||late||d<=2&&LV.wide? 0 : d%12===0? DSA_OCT_W : 1}; A.runs.push(A.cur); }
   if(P&&!lowOct) for(const r of A.runs) if(r.low&&r.k===k){ r.low=false; r.w=DSA_OCT_W; }   // proven: its runs before count too
   const w0=f-DSA_WIN*LV_HZ;
   while(A.runs.length&&A.runs[0].e<w0) A.runs.shift();
-  let sum=0;
-  for(const r of A.runs) if(r.e-r.s+1>=DSA_SOLID*LV_HZ) sum+=r.w*(r.e-Math.max(r.s,w0)+1);
+  let sum=0, qn=0; const qk=new Set();
+  for(const r of A.runs){ const n=r.e-r.s+1;
+    if(n>=DSA_SOLID*LV_HZ) sum+=r.w*(r.e-Math.max(r.s,w0)+1);
+    if(n>=DSA_Q*LV_HZ&&r.w===1&&r.d>=DSA_Q_LO){ qn++; qk.add(r.k); } }
+  const quick=qn>=DSA_QN&&qk.size>=DSA_QK;
   // single notes since the last pair that held: a stray frame of one does
   // not start the count again
   const run= A.cur? A.cur.e-A.cur.s+1 : 0;
-  if(run>=DSA_KEEP*LV_HZ) A.solo=0; else if(voiced) A.solo++;
-  if(!A.on&&P&&A.cur.w>0&&(run>=(A.cur.w<1? DSA_RUN_OCT : DSA_RUN)*LV_HZ||sum>=DSA_SUM*LV_HZ)){ A.on=true; A.seen=true; }
+  if(run>=DSA_KEEP*LV_HZ||qn>=DSA_QN/2) A.solo=0; else if(voiced) A.solo++;
+  if(!A.on&&P&&A.cur.w>0&&(run>=(A.cur.w<1? DSA_RUN_OCT : DSA_RUN)*LV_HZ||sum>=DSA_SUM*LV_HZ||quick)){ A.on=true; A.seen=true; }
   else if(A.on&&A.solo>=DSA_EXIT*LV_HZ) A.on=false;
   return A.on;
 }
@@ -10473,6 +10511,7 @@ async function analyze(buf,stay){
       await tick(true);
       S.tc=0;
       S.amtEv=amtClean(ev,x);
+      if(!S.dsSeen&&dsAutoOn()&&INSTR.manyPart&&evPairs(S.amtEv)) S.dsSeen=true;
       S.notes=bpNotesOf(bpLine(S.amtEv),x,midi,voiced,frames,nF); S.bpUsed=true;
       await tick(true);
       if(AMT_TIDY){ dropGlides(S.notes,midi); tidyNotes(S.notes,midi,frames,x,fftD,reD,imD,hannD); }
@@ -26687,7 +26726,7 @@ function lvBgAmt(P){
   lvBgAmtRun(P,L,end,pz).catch(err=>{ window.lvBgErr=String(err&&err.stack||err); }).finally(()=>{ LVBG_BUSY=false; });
 }
 async function lvBgAmtRun(P,L,end,pz){
-  const A=window.amtParts, x=P.x, done=LVS.amtEnd||0, KY=88;   // done: where this pass's own notes end
+  const A=window.amtParts, x=P.x, KY=88; let done=LVS.amtEnd||0;   // done: where this pass's own notes end
   const K=AMTL_K||(AMTL_K=A.unpack(document.getElementById("amt-model").textContent));
   const fs=A.HOP/A.SR, span=A.WIN/A.SR, edge=Math.round(AMT_LIVE_EDGE/fs);
   // the take's readings so far, frame by frame (onset, sustain, offset per key; each key's level): fin frames settled
@@ -26713,7 +26752,18 @@ async function lvBgAmtRun(P,L,end,pz){
   for(let t=0;t<T;t++) for(let k=0;k<KY;k++){
     for(let c=0;c<3;c++) PP[(c*KY+k)*T+t]=Q.P[((r0+t)*3+c)*KY+k];
     AA[k*T+t]=Q.A[(r0+t)*KY+k]; }
-  const t00=r0*fs, ev=amtClean(A.decode(PP,AA,T,K.th[0],K.th[1]).map(n=>({...n,t0:n.t0+t00,t1:n.t1+t00})),x,P.amtLv||(P.amtLv=amtLevels(x))), dsV=$("dsOn").checked, line0=lvSlideOut(bpLine(ev),n=>n.midi,()=>false), line= dsV? pairLine(line0,ev) : line0;
+  const t00=r0*fs, ev=amtClean(A.decode(PP,AA,T,K.th[0],K.th[1]).map(n=>({...n,t0:n.t0+t00,t1:n.t1+t00})),x,P.amtLv||(P.amtLv=amtLevels(x)));
+  let dsV=$("dsOn").checked;
+  // On Auto the model's own pairs split the view too: it hears quick ones the live view is too slow for, and sooner. What
+  // this pass wrote of them as single notes is written again. (Not A.seen: whether the take is read for double stops in
+  // Analyze is settled over the whole of it, evPairs.)
+  if(dsAutoOn()&&INSTR.manyPart){ const ps=evPairsOf(ev);
+    if(evPairs(ev,ps)){ const A1=LV.dsa||(LV.dsa=dsaNew()); A1.solo=0;
+      if(!A1.on&&!dsV){ A1.on=dsV=true; const back=Math.max(t00>0? t00+0.3 : 0,ps[0].t0-0.03);
+        if(back<done){ done=back; LVS.bg=LVS.bg.filter(n=>n.lsc||n.t0<done-0.02); LVS.bgRev++; }
+        // paused - a take just opened, say - no live frame comes to split the view
+        if(pz&&!$("dsOn").checked){ $("dsOn").checked=true; try{ setDsView(); }catch(err){} } } } }
+  const line0=lvSlideOut(bpLine(ev),n=>n.midi,()=>false), line= dsV? pairLine(line0,ev) : line0;
   if(dsV) lvOctHint(ev,(f0+fin)*fs);
   const F=P.fixCtx, ft=k=>(k*HOP+WIN/2)/SR;
   const midi= F? F.midi : new Float32Array(0), voiced= F? F.voiced : new Uint8Array(0);
@@ -26725,10 +26775,12 @@ async function lvBgAmtRun(P,L,end,pz){
   const note1=(m,t0,t1)=>({target:m,cents:lvBgCentsOf(t0,t1,m,midi,voiced,ft,cq),cSrc:lvBgCentsOf.src,vpp:lvBgCentsOf.vpp,t0,t1,second:null,key:m+"@"+t0.toFixed(2),
     ...(g=>({gmv:glMv(g),gtr:g}))(glSf(c.G,c.aref,t0,t1))});
   // in double stops, with the note the model hears begun with it
-  const note=(m,t0,t1)=>{ const n=note1(m,t0,t1), o= dsV&&t1-t0>=PAIR_MIN? amtPartner(ev,m,t0,t1)??lvHallOct(t0,t1,m) : null;
+  const note=(m,t0,t1)=>{ const n=note1(m,t0,t1), o= dsV&&t1-t0>=MP_MIN? amtPartner(ev,m,t0,t1)??lvHallOct(t0,t1,m) : null;
     // (the trackers rest in this view: a note the live view had no reading of is read from the sound)
     if(o===null){ if(dsV&&!isFinite(n.cents)){ const v=lvBgCents(x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); if(isFinite(v)){ n.cents=v; n.cSrc="live"; } } return n; }
-    const a=lvHallVoice(t0,t1,m,null,c.aref), b=lvHallVoice(t0,t1,o,x,c.aref);
+    // (the live view can be on the note before yet: a voice it puts past halfway to the next semitone is read from the sound)
+    const near=(q,v)=>{ if(!(Math.abs(v)>50)) return v; const w=lvBgCents(x,(t0+t1)/2,c.aref*Math.pow(2,(q-69)/12)); return Math.abs(w)<=50? w : v; };
+    const a=near(m,lvHallVoice(t0,t1,m,null,c.aref)), b=near(o,lvHallVoice(t0,t1,o,x,c.aref));
     if(isFinite(a)&&n.cSrc!=="yin") n.cents=a;
     n.cSrc="part";   // (as read: the tracker's frames follow one string or the other)
     if(!isFinite(n.cents)){ const v=lvBgCents(x,(t0+t1)/2,c.aref*Math.pow(2,(m-69)/12)); n.cents=isFinite(v)? v : 0; }
